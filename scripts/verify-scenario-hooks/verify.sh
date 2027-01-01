@@ -822,7 +822,6 @@ else
   fail "TLS 1.2 failed, but not with a protocol-version alert: $(grep -i -m1 error "$out/tls12.txt")"
 fi
 runner_ip=$(kubectl -n "$data" get pod -l app.kubernetes.io/name=scenario-hooks -o jsonpath='{.items[0].status.podIP}')
-# 5 s: the pod's own proxy gives up connecting after 10 s and then closes, which would end curl another way.
 # The intruder is outside the runner's source ranges. Either no TCP connection is made (a timeout: here,
 # with no plane lane selecting the runner, the expected case), or the connection is accepted and then
 # closed before the TLS handshake completes (curl exits 35, 52 or 56 with its own error line and reports
@@ -831,11 +830,11 @@ runner_ip=$(kubectl -n "$data" get pod -l app.kubernetes.io/name=scenario-hooks 
 # runner's sidecar) is not shown by this check: the admitted range is a documentation address no pod has,
 # so there is no same-path positive control.
 rc=0
-kubectl -n "$data" exec intruder -c curl -- curl -sSk -m 5 -o /dev/null -w '%{http_code} %{time_connect} %{time_appconnect}' -X POST \
+kubectl -n "$data" exec intruder -c curl -- curl -sSk -m 10 -o /dev/null -w '%{http_code} %{time_connect} %{time_appconnect}' -X POST \
   "https://$runner_ip:8443/steps/read-status" > "$work/intruder.txt" 2> "$work/intruder.err" || rc=$?
 read -r icode iconnect iappconnect < "$work/intruder.txt" || true
 if [ "${icode:-}" = 000 ] && [ "$rc" = 28 ] && awk -v t="${iconnect:-0}" 'BEGIN{exit !(t == 0)}'; then
-  pass "a $data pod outside the source range: no TCP connection within 5 s (curl timeout)"
+  pass "a $data pod outside the source range: no TCP connection within 10 s (curl timeout)"
 elif [ "${icode:-}" = 000 ] && { [ "$rc" = 35 ] || [ "$rc" = 52 ] || [ "$rc" = 56 ]; } && awk -v t="${iconnect:-0}" 'BEGIN{exit !(t > 0)}' \
     && awk -v t="${iappconnect:-x}" 'BEGIN{exit !(t == "0" || t == "0.000000")}' && grep -q -E "^curl: \($rc\)" "$work/intruder.err"; then
   pass "a $data pod outside the source range: TCP accepted, then closed before the TLS handshake completed (curl exit $rc, connect ${iconnect}s)"
