@@ -1104,10 +1104,14 @@ elif chart == "seed-credential":
     c = sub("credential")
     c["statusURI"], c["statusIndex"] = uri, lst.get("index", 0)
     sub("mesh")["trustDomain"] = td
+    # The rotation endpoint exists for the scenario-hook runner, and only where the zone installs one.
+    if fact(doc, "scenarioHooks.install"):
+        sub("rotation").update(enabled=True, caller=f"spiffe://{td}/ns/{fact(doc, 'scenarioHooks.namespace')}/sa/scenario-hooks")
 else:
     r = sub("revocation")
     r.update(profile=demo["profile"], route=demo["route"], issuer=demo["issuer"], statusListURL=base,
-             statusListName=lst["name"], statusListIndex=lst.get("index", 0))
+             statusListName=lst["name"], statusListIndex=lst.get("index", 0),
+             rotationURL=f"http://seed-credential.{fact(doc, 'seedCredential.namespace')}.svc.cluster.local:8080")
 yaml.safe_dump(values, open(ARGS[0], "w"), sort_keys=False)
 PY
     merged_values "$1" "$work/$1.revocation-values.yaml" "$3" "$4"

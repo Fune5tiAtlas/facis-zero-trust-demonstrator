@@ -75,6 +75,13 @@ secret:
 serviceAccount:
   name: seed-credential
 
+# The rotation endpoint (docs/seed-credential.md#rotation-on-demand): a Deployment and the Service
+# seed-credential:8080, whose POST /rotate reissues the credential for one caller, the scenario-hook
+# runner's SPIFFE ID. Needs mesh.enabled and an image with the serve command.
+rotation:
+  enabled: false
+  caller: ""          # spiffe://<trust domain>/ns/<runner's namespace>/sa/scenario-hooks
+
 # Under the zone's mesh: a native sidecar, the SPIRE identity label, and an allow rule on the zone's
 # OpenBao for this Job's identity on 8200.
 mesh:

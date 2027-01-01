@@ -63,12 +63,14 @@ checks = [
     (env("ztd-seed-credential", "SEED_CREDENTIAL_STATUS_URI"), uri, "credential's status URI"),
     (env("ztd-verification-service", "VERIFICATION_SERVICE_STATUS_PREFIXES"), uri.rsplit("/", 1)[0] + "/", "verifier's status prefix"),
     (env("ztd-scenario-hooks", "SCENARIO_HOOKS_STATUS_LIST_URL") + "/lists/" + env("ztd-scenario-hooks", "SCENARIO_HOOKS_STATUS_LIST_NAME") + ".jwt", uri, "runner's list"),
+    (env("ztd-seed-credential", "SEED_CREDENTIAL_CALLER"), "spiffe://zone-a.trust.facis.cloud/ns/ztd-data/sa/scenario-hooks", "rotation's one caller"),
+    (env("ztd-scenario-hooks", "SCENARIO_HOOKS_ROTATION_URL"), "http://seed-credential.ztd-mgmt.svc.cluster.local:8080", "runner's rotation URL"),
 ]
 bad = [f"{what}: {a!r} != {b!r}" for a, b, what in checks if a != b or a is None]
 for b in bad:
     print("FAIL ", b)
 if not bad:
-    print("ok    the four releases share one issuer and one status list")
+    print("ok    the four releases share one issuer, one status list and the rotation endpoint's one caller")
 sys.exit(1 if bad else 0)
 PY
 fi
@@ -89,7 +91,7 @@ fi
 # A's pinned image would refuse), and any other pair goes as the two flags, never as variables, so an
 # image without them fails instead of issuing the default pair.
 seed_args() { # seed_args <dir>: the seed Job's args line
-  grep -E '^ +args: ' "$1/ztd-seed-credential.yaml" | sed -E 's/^ +args: //'
+  grep -E '^ +args: \["issue"' "$1/ztd-seed-credential.yaml" | sed -E 's/^ +args: //'
 }
 if [ "$(seed_args "$work/on")" != '["issue"]' ] || grep -qE 'SEED_CREDENTIAL_(ROLE|ENTITLEMENT)' "$work/on/ztd-seed-credential.yaml"; then
   echo "FAIL  the default pair does not run the seed Job with args [\"issue\"] alone: $(seed_args "$work/on")"; failures=$((failures + 1))

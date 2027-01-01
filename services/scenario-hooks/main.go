@@ -63,10 +63,14 @@ revocation (all or none; without them the status, retire, verify and acquire ste
   --probe-audience URL       audience of the revocation probe's challenge
   --token-store-url URL      the token store's API
   --route NAME               the seeded profile's token-store route
+
+rotation (optional, with the revocation flags; without it rotate-credential answers 503):
+  --rotation-url URL         the rotation endpoint of seed-credential serve, in the management plane
 `
 
 type options struct {
 	addr, opsAddr, tlsCert, tlsKey, bearerFile, databaseURL, participantURL, resourceURL string
+	rotationURL                                                                          string
 	statusListSeconds                                                                    int
 	bootstrapTimeout                                                                     time.Duration
 	rev                                                                                  revocationOptions
@@ -137,6 +141,7 @@ func parse(args []string, env func(string) string, stderr io.Writer) (options, e
 	fs.StringVar(&o.databaseURL, "database-url", def("database-url", ""), "")
 	fs.StringVar(&o.participantURL, "participant-url", def("participant-url", ""), "")
 	fs.StringVar(&o.resourceURL, "resource-url", def("resource-url", ""), "")
+	fs.StringVar(&o.rotationURL, "rotation-url", def("rotation-url", ""), "")
 	fs.StringVar(&statusFlag, "status-list-seconds", def("status-list-seconds", "60"), "")
 	fs.StringVar(&timeoutFlag, "bootstrap-timeout", def("bootstrap-timeout", "120s"), "")
 	var indexFlag string
@@ -172,6 +177,9 @@ func parse(args []string, env func(string) string, stderr io.Writer) (options, e
 	if o.rev.set() && !o.rev.complete() {
 		return o, errors.New("the revocation flags are all or none: --profile, --status-list-url, --status-list-name, --status-list-index, --issuer, --issuer-keys-file, --verification-url, --outcome-keys-file, --holder-credential-file, --holder-key-file, --probe-audience, --token-store-url, --route")
 	}
+	if o.rotationURL != "" && !o.rev.set() {
+		return o, errors.New("--rotation-url needs the revocation flags: the runner checks the new credential against them")
+	}
 	for _, req := range []struct{ name, v string }{
 		{"--tls-cert-file", o.tlsCert}, {"--tls-key-file", o.tlsKey}, {"--bearer-file", o.bearerFile},
 		{"--database-url", o.databaseURL}, {"--participant-url", o.participantURL}, {"--resource-url", o.resourceURL},
@@ -193,13 +201,13 @@ func serve(ctx context.Context, o options, logger *slog.Logger) error {
 	if err := db.migrate(ctx); err != nil {
 		return fmt.Errorf("database: %w", err)
 	}
-	backends := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+	backends := &http.Client{Timeout: 30 * time.Second, Transport: requestIDs{http.DefaultTransport}, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
 	st := steps{
 		client: backends, participantURL: strings.TrimRight(o.participantURL, "/"),
 		resourceURL: strings.TrimRight(o.resourceURL, "/"), minStatusSeconds: o.statusListSeconds,
-		bootstrapTimeout: o.bootstrapTimeout, poll: time.Second, sleep: sleepCtx,
+		rotationURL: strings.TrimRight(o.rotationURL, "/"), bootstrapTimeout: o.bootstrapTimeout, poll: time.Second, sleep: sleepCtx,
 	}
 	if o.rev.set() {
 		rev, err := newRevocation(o.rev, backends)

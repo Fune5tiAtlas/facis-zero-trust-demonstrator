@@ -20,7 +20,7 @@
 #                 retire-fixture-token, verify-revocation "revoked", acquire-route refused
 #                 CRED-OUTCOME-NOT-VERIFIED; no request at the resource
 #   6 reset       publish-status 0, read-status 0, the wait, reset-resource, reset-participant,
-#                 observe-bootstrap "ready", acquire-route activated; then other roles by the seed
+#                 observe-bootstrap "ready", acquire-route activated, read-report; then other roles by the seed
 #                 release's values only, the store restarted on each: viewer without an entitlement
 #                 (kind's scope map gives it report:summary) activated; auditor/audit (in no entry)
 #                 refused ACQ-PEER-REFUSED, no request at the resource; the first role back, activated
@@ -326,7 +326,7 @@ expect "5d cache-expiry" 200 true cache-expiry r4 1 '{"statusListSeconds":60}'
 [ $(( $(date +%s) - start )) -ge 60 ] && pass "5e the wait was real: $(( $(date +%s) - start ))s" || fail "5e the wait was under 60 s"
 expect "5f retire-fixture-token" 200 true retire-fixture-token r5 1 '"participant-reader"'
 expect "5g verify-revocation" 200 '"revoked"' verify-revocation r6 1
-expect "5h acquire-route refused" 200 '{"cause":"CRED-REVOKED","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}' acquire-route r7 1
+expect "5h acquire-route refused" 200 '{"cause":"CRED-REVOKED","code":"CRED-OUTCOME-NOT-VERIFIED","message":"The credential is revoked in the status list.","outcome":"refused"}' acquire-route r7 1
 [ "$before" != ERR ] && [ "$(requests)" = "$before" ] && pass "5i no request reached the protected resource during the revoke ($before records before and after)" || fail "5i the resource saw requests: $before -> $(requests)"
 step "6 reset"
 expect "6a publish-status 0" 200 0 publish-status s1 2 0
@@ -338,6 +338,23 @@ code=$(hook reset-participant s5 2)
 expect "6f observe-bootstrap" 200 '"ready"' observe-bootstrap s6 2
 code=$(hook acquire-route s7 2)
 [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ] && pass "6g acquire-route activated after the reset" || fail "6g acquire-route: $code $(head -c 300 "$work/answer.json")"
+# read-report: the report over the whole path, and its one request id in the records of the services that
+# keep it. The guard names its decision by an id of its own (install-token-path's A4), so its event is
+# matched by time.
+t0=$(date -u +%FT%TZ)
+code=$(hook read-report s8 2)
+[ "$code" = 200 ] && jq -e '.value | .outcome == "success" and (.reportId | length > 0)' "$work/answer.json" >/dev/null \
+  && pass "6g2 read-report: $(value)" || fail "6g2 read-report: $code $(head -c 300 "$work/answer.json")"
+sleep 2
+missing=""
+for pair in ztd-participant:ztd-participant ztd-connector:connector ztd-protected-resource:ztd-protected-resource; do
+  k -n "$ns" logs "deploy/${pair%%:*}" -c "${pair#*:}" --since-time="$t0" > "$out/read-report-${pair%%:*}.log" 2>&1 || true
+  grep -qF "\"s8-$run\"" "$out/read-report-${pair%%:*}.log" || missing="$missing ${pair%%:*}"
+done
+k -n "$ns" logs deploy/ztd-guard -c guard --since-time="$t0" 2>/dev/null | jq -cR 'fromjson? | select(.kind == "decision")' > "$out/read-report-guard.jsonl" || true
+[ -z "$missing" ] && [ "$(jq -sr 'map(.payload.state) | join(",")' "$out/read-report-guard.jsonl")" = allowed ] \
+  && pass "6g3 the request id s8-$run is in the records of the Participant, the Connector and the resource, and the guard allowed one call since it was sent" \
+  || fail "6g3 the request id s8-$run is missing in:${missing:- none}; the guard's decisions: $(jq -sc 'map(.payload.state)' "$out/read-report-guard.jsonl")"
 # retire ID: the route's live token retired first, as the runner does before an acquisition: the
 # store keeps one live token a route, and one acquired in 6g would still be live.
 retire() { local code; code=$(hook retire-fixture-token "$1" 2 '"participant-reader"'); [ "$code" = 200 ] || fail "retire $1 before the acquisition: $code $(head -c 300 "$work/answer.json")"; }

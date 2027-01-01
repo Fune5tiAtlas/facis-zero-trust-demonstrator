@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -150,7 +151,7 @@ func (s steps) retireToken(ctx context.Context, value json.RawMessage, c call) (
 }
 
 // acquireRoute runs the explicit acquisition of the seeded route and returns its outcome: activated,
-// or refused with the code and the verifier's cause. A refusal is the expected answer after a revoke,
+// or refused with the code, the verifier's cause and its sentence. A refusal is the expected answer after a revoke,
 // so it is a value, not a step failure; ORCE checks it.
 func (s steps) acquireRoute(ctx context.Context, c call) (any, *stepError) {
 	r := s.revocation
@@ -179,6 +180,9 @@ func (s steps) acquireRoute(ctx context.Context, c call) (any, *stepError) {
 	v := map[string]string{"outcome": out.Outcome}
 	if out.Outcome == "refused" {
 		v["code"], v["cause"] = out.Code, out.Cause
+		if text := sentences[cmp.Or(out.Cause, out.Code)]; text != "" {
+			v["message"] = text
+		}
 	}
 	return v, nil
 }
@@ -210,7 +214,9 @@ func (s steps) verifyRevocation(ctx context.Context) (any, *stepError) {
 	case errors.As(err, &ifErr) && ifErr.Code == if03.CodeNotVerified && ifErr.Cause == if03.CodeRevoked:
 		answer = "revoked"
 	case errors.As(err, &ifErr):
-		return nil, fail(http.StatusBadGateway, codeFailed, "outcome refused: %s %s", ifErr.Code, ifErr.Cause)
+		e := fail(http.StatusBadGateway, codeFailed, "outcome refused: %s %s", ifErr.Code, ifErr.Cause)
+		e.reason = cmp.Or(ifErr.Cause, ifErr.Code)
+		return nil, e
 	default:
 		return nil, fail(http.StatusBadGateway, codeFailed, "outcome refused")
 	}
@@ -240,12 +246,7 @@ func (s steps) send(ctx context.Context, method, url, contentType string, body [
 		return fail(http.StatusBadGateway, codeUnreachable, "%s %s: reading the answer failed", method, url)
 	}
 	if resp.StatusCode != http.StatusOK {
-		var reason struct {
-			Code   string `json:"code"`
-			Reason string `json:"reason"`
-		}
-		_ = json.Unmarshal(raw, &reason)
-		return fail(http.StatusBadGateway, codeFailed, "%s %s answered %d %s%s", method, url, resp.StatusCode, reason.Code, reason.Reason)
+		return refused(method, url, resp.StatusCode, raw)
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fail(http.StatusBadGateway, codeFailed, "%s %s: malformed answer", method, url)

@@ -21,7 +21,11 @@ answer `503 HOOK-STEP-UNAVAILABLE`. Not installed on any zone yet.
   to the zone's services go through its sidecar under its SPIFFE identity
   `spiffe://<trust domain>/ns/ztd-data/sa/scenario-hooks`.
 - The Participant's and the Protected Resource's `POST /reset` admit that identity only
-  (`resetCallers` of the application-service chart); their other paths keep their callers.
+  (`resetCallers` of the application-service chart); their other paths keep their callers, and the
+  Participant's `POST /demo` admits the runner beside them (`callers`), for `read-report`.
+- Every call to a zone service carries the request's `requestId` as `X-Request-Id` and
+  `X-Correlation-ID`, so one id finds a step in the Participant's, the Connector's and the Resource's
+  records. The guard names its decisions by an id of its own.
 
 ## Request
 
@@ -44,7 +48,9 @@ answer `503 HOOK-STEP-UNAVAILABLE`. Not installed on any zone yet.
 
 ## Answer
 
-`{"requestId", "step", "value"}` on 200; `{"requestId", "step", "error": {"code", "detail"}}` otherwise.
+`{"requestId", "step", "value"}` on 200; `{"requestId", "step", "error": {"code", "detail", "reason", "message"}}`
+otherwise. `reason` is the backend's reason code when it gave one, and `message` one readable sentence for
+it from a fixed list in the runner (`services/scenario-hooks/reasons.go`); an unknown code comes without one.
 A backend's non-200 answer, a malformed body or a timeout is `502`/`504 HOOK-STEP-FAILED` or
 `HOOK-BACKEND-UNREACHABLE`, naming the backend's reason, never its body.
 
@@ -58,7 +64,9 @@ A backend's non-200 answer, a malformed body or a timeout is `502`/`504 HOOK-STE
 | `read-status` | none | `0`/`1` | the list at its canonical URI, checked as the verifier checks it (issuer, kid, signature, `sub`, expiry) |
 | `retire-fixture-token` (alias `retire-token`) | the seeded profile | `true` | token store `POST /internal/retire` for the seeded route, carrying operator, scenario and request ids |
 | `verify-revocation` | none | `"revoked"` or `"verified"` | presents the seeded credential under a fresh challenge and checks the signed IF-03 outcome against the verification service's key; `"revoked"` only for not-verified with cause `CRED-REVOKED`, any other refusal fails the step |
-| `acquire-route` | none | `{outcome: "activated"}` or `{outcome: "refused", code, cause}` | token store `POST /internal/acquire` for the seeded route |
+| `acquire-route` | none | `{outcome: "activated"}` or `{outcome: "refused", code, cause, message}` | token store `POST /internal/acquire` for the seeded route |
+| `rotate-credential` | none | `{rotated: true, issuedAt}` once the runner's own mounted copy is the new credential (up to 4 minutes: the kubelet's sync) | [seed-credential's](seed-credential.md#rotation-on-demand) `POST /rotate`; without `--rotation-url` it is `503 HOOK-STEP-UNAVAILABLE` |
+| `read-report` | none | `{outcome: "success", reportId}` | Participant `POST /demo` in token mode for the seeded report; any other answer fails the step |
 
 Unknown step names are `404`.
 
@@ -69,4 +77,4 @@ database ping), `--tls-cert-file`, `--tls-key-file`, `--bearer-file`, `--databas
 `--resource-url`, `--status-list-seconds` (60), `--bootstrap-timeout` (120s). Revocation, all or none:
 `--profile`, `--status-list-url`, `--status-list-name`, `--status-list-index`, `--issuer`, `--issuer-keys-file`,
 `--verification-url`, `--outcome-keys-file`, `--holder-credential-file`, `--holder-key-file`, `--probe-audience`,
-`--token-store-url`, `--route`; the two key files are read at start. One replica.
+`--token-store-url`, `--route`, and optionally `--rotation-url`; the two key files are read at start. One replica.

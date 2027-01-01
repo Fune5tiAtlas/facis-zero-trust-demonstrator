@@ -1270,9 +1270,10 @@ jobs:
           # the denial log and the two admission policies; no XFCC EnvoyFilter, which is the sidecars'.
           pairs = sorted(("AuthorizationPolicy", "allow-" + r) for r in ("atls-gateway-to-cmcd", "atls-gateway-to-tcr",
                          "cmcd-to-estserver", "connector-to-openbao", "pdp-adapter-to-tsa",
-                         "scenario-hooks-to-status-list", "scenario-hooks-to-verification-service",
+                         "scenario-hooks-to-seed-credential", "scenario-hooks-to-status-list", "scenario-hooks-to-verification-service",
                          "token-store-to-openbao", "token-store-to-verification-service", "workloads-to-otel-collector"))
           lane_ports = {"lane-ports-connector-to-openbao": ("openbao", ["8200"], "connector-to-openbao,token-store-to-openbao"),
+                        "lane-ports-scenario-hooks-to-seed-credential": ("seed-credential", ["8080"], "scenario-hooks-to-seed-credential"),
                         "lane-ports-scenario-hooks-to-status-list": ("status-list", ["8080"], "scenario-hooks-to-status-list"),
                         "lane-ports-token-store-to-verification-service": ("verification-service", ["8080"],
                             "token-store-to-verification-service,scenario-hooks-to-verification-service"),

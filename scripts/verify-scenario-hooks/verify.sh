@@ -710,7 +710,7 @@ hook() {
     '{requestId: $id, scenarioId: "kind-proof", generation: $g, operator: {preferredUsername: "kind-operator", subject: "kind-operator-sub"}}
      + (if $v == "" then {} else {value: ($v | fromjson)} end)')
   local code
-  code=$(curl -sS -m 200 --cacert "$work/tls.crt" -o "$work/answer.json" -w '%{http_code}' -X POST \
+  code=$(curl -sS -m 290 --cacert "$work/tls.crt" -o "$work/answer.json" -w '%{http_code}' -X POST \
     ${bear:+-H "Authorization: Bearer $bear"} -H 'Content-Type: application/json' --data "$body" "https://localhost:18443/steps/$1" 2>/dev/null || echo 000)
   printf '%s %s gen=%s value=%s -> %s %s\n' "$1" "$2" "$3" "${4-}" "$code" "$(tr -d '\n' < "$work/answer.json" 2>/dev/null)" >> "$out/calls.txt"
   echo "$code"
@@ -744,7 +744,7 @@ waited=$(( $(date +%s) - start ))
 if [ "$waited" -ge 60 ]; then pass "the wait was real: ${waited}s"; else fail "the wait took ${waited}s, under 60"; fi
 expect "retire-fixture-token" 200 true retire-fixture-token r5 1 '"participant-reader"'
 expect "verify-revocation" 200 '"revoked"' verify-revocation r6 1
-expect "acquire-route refused" 200 '{"cause":"CRED-REVOKED","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}' acquire-route r7 1
+expect "acquire-route refused" 200 '{"cause":"CRED-REVOKED","code":"CRED-OUTCOME-NOT-VERIFIED","message":"The credential is revoked in the status list.","outcome":"refused"}' acquire-route r7 1
 if unchanged "$before"; then pass "no request reached the protected resource during the revoke ($before records before and after)"; else fail "the resource saw requests during the revoke, or its log could not be read ($before -> $(resource_requests))"; fi
 
 step "2 Reset"
@@ -757,6 +757,26 @@ if [ "$code" = 200 ] && [ "$(jq -r '.value.state + " " + (.value.history | lengt
 expect "observe-bootstrap" 200 '"ready"' observe-bootstrap s6 2
 code=$(hook acquire-route s7 2)
 if [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ]; then pass "acquire-route activated after the reset"; else fail "acquire-route after reset: $code $(head -c 300 "$work/answer.json")"; fi
+# The rotation: the runner asks the seed release's endpoint, and answers once its own mounted copy is the
+# new credential (the kubelet's next sync, up to a minute or more).
+credential_sha() { kubectl -n "$data" get secret ztd-token-store-credentials -o jsonpath='{.data.credential\.sdjwt}' | base64 -d | openssl dgst -sha256 -r | cut -c1-64; }
+old=$(credential_sha)
+code=$(hook rotate-credential s8 2)
+new=$(credential_sha)
+if [ "$code" = 200 ] && jq -e '.value | .rotated == true and (.issuedAt | fromdate) > (now - 600)' "$work/answer.json" >/dev/null && [ -n "$old" ] && [ "$old" != "$new" ]; then
+  pass "rotate-credential: a new credential in the holder Secret, and in the runner's own mount: $(value)"
+else
+  fail "rotate-credential: $code $(head -c 300 "$work/answer.json"), the Secret changed: $([ "$old" != "$new" ] && echo yes || echo no)"
+fi
+kubectl -n "$mgmt" logs deploy/seed-credential -c rotation > "$out/rotation.log" 2>&1 || true
+if grep -F '"msg":"credential rotated"' "$out/rotation.log" | grep -qF '"request_id":"s8"' && grep -qF "sha256:$new" "$out/rotation.log" && ! grep -q eyJ "$out/rotation.log"; then
+  pass "the endpoint's record names the request s8 and the new credential's digest, and holds no credential"
+else
+  fail "the endpoint's record of s8: $(tail -2 "$out/rotation.log")"
+fi
+expect "retire before the acquisition with the rotated credential" 200 true retire-fixture-token s9 2 '"participant-reader"'
+code=$(hook acquire-route s10 2)
+if [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ]; then pass "acquire-route activated after the rotation"; else fail "acquire-route after the rotation: $code $(head -c 300 "$work/answer.json")"; fi
 # The positive control of the resource's request counter the refusals rely on: an admitted caller's
 # request without a token is refused by the resource (401) and recorded. A protected request through the
 # Participant needs the guard's token substitution, which this composition does not install; the journey
@@ -774,6 +794,21 @@ fi
 step "3 Refusals"
 code=$(hook read-status x1 3 "" "") ; [ "$code" = 401 ] && pass "no bearer: 401" || fail "no bearer: $code"
 code=$(hook read-status x2 3 "" "wrong-$(hex 24)") ; [ "$code" = 401 ] && pass "wrong bearer: 401" || fail "wrong bearer: $code"
+for s in rotate-credential read-report; do
+  code=$(hook "$s" "x-$s" 3 "" "") ; [ "$code" = 401 ] && pass "$s without the bearer: 401" || fail "$s without the bearer: $code"
+done
+# The rotation endpoint, past the runner: a pod without the runner's labels is stopped by the network
+# policy, one with them under another account by the mesh, and neither changes the credential.
+rotate_url="http://seed-credential.$mgmt.svc.cluster.local:8080/rotate"
+pod_spec impostor impostor scenario-hooks | kubectl -n "$data" apply -f - >/dev/null
+kubectl -n "$data" wait --for=condition=Ready pod/impostor --timeout=120s >/dev/null
+old=$(credential_sha)
+code=$(ccurl "$data" impostor "$out/rotate-impostor.http" -X POST "$rotate_url")
+if [ "$code" = 403 ] && grep -q 'RBAC: access denied' "$out/rotate-impostor.http"; then pass "POST /rotate from a pod with the runner's labels under another identity: 403 from the mesh"; else fail "POST /rotate from another identity: ${code:-no answer} $(head -c 200 "$out/rotate-impostor.http")"; fi
+code=$(ccurl "$data" intruder "$out/rotate-intruder.http" -X POST "$rotate_url")
+case "$code" in 2*) fail "POST /rotate from a pod without the runner's labels: $code" ;; *) pass "POST /rotate from a pod without the runner's labels: refused (${code:-no answer})" ;; esac
+if [ -n "$old" ] && [ "$(credential_sha)" = "$old" ]; then pass "the refused rotations left the credential as it was"; else fail "a refused rotation changed the credential"; fi
+kubectl -n "$data" delete pod impostor --wait=false >/dev/null
 if openssl s_client -connect 127.0.0.1:18443 -tls1_2 -servername localhost </dev/null > "$out/tls12.txt" 2>&1; then
   fail "a TLS 1.2 handshake succeeded"
 elif grep -q -i 'protocol version' "$out/tls12.txt"; then

@@ -112,6 +112,20 @@ a new holder key (bound to the wallet: to the wallet key's latest version). The 
 key are never logged; the log names the action, issuer, kid, jti, role, entitlement, status reference, Secret, holder
 (`generated`, or the wallet's mount and key) and whether the header carries the `jwk`.
 
+## Rotation on demand
+
+`seed-credential serve` answers `POST /rotate` by reissuing the credential as `issue --rotate` does, with
+the release's own configuration: the request names nothing. It answers
+`{"credentialDigest": "sha256:…", "issuedAt": "…"}`, the digest of the Secret's new credential, never the
+credential; its record names the request id, the caller and that digest. Refusals are
+`403 SEED-CALLER-DENIED` and `503 SEED-ROTATION-FAILED`.
+
+In the chart, `rotation.enabled` adds it as a Deployment and the Service `seed-credential:8080` under the
+Job's ServiceAccount, for one caller, `rotation.caller`: the scenario-hook runner. The NetworkPolicy admits
+the runner's pods, the mesh its identity on that one path, and the program checks the identity again. The
+zone installer enables it where the zone installs the runner. The issuer's key stays in the management
+plane. It is off by default, and needs the mesh and an image with the command.
+
 ## Order on a zone
 
 The token store reads its holder files at every presentation, so a credential issued again is presented

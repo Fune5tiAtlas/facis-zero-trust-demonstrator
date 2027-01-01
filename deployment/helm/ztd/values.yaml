@@ -357,6 +357,17 @@ allowMatrix:
         - { port: 8080, protocol: TCP }
     enforcedBy: mesh
     l7Owner: sidecar
+  # The runner asks the seed-credential release's rotation endpoint for a new seeded credential.
+  - name: scenario-hooks-to-seed-credential
+    from: { plane: data, podSelector: { app.kubernetes.io/name: scenario-hooks }, serviceAccount: scenario-hooks }
+    to:
+      plane: management
+      podSelector: { app.kubernetes.io/name: seed-credential, app.kubernetes.io/component: rotation }
+      serviceAccount: seed-credential
+      ports:
+        - { port: 8080, protocol: TCP }
+    enforcedBy: mesh
+    l7Owner: sidecar
   - name: scenario-hooks-to-verification-service
     from: { plane: data, podSelector: { app.kubernetes.io/name: scenario-hooks }, serviceAccount: scenario-hooks }
     to:

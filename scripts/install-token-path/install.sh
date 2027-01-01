@@ -1712,6 +1712,9 @@ if rollback != "true":
         if rt.get(k) != runner: stop(f"overlay ztd-token-store: runtime.{k} must be {runner}")
     for n, doc in (("ztd-resource", re_), ("ztd-participant", pa)):
         if doc.get("resetCallers") != runner: stop(f"overlay {n}: resetCallers must be {runner}")
+    want = (yaml.safe_load(open(os.path.join(vdir, "ztd-participant.yaml"))).get("callers") or []) + runner
+    if pa.get("callers") != want: stop(f"overlay ztd-participant: callers must be the base's and the runner: {want}")
+    if "callers" in re_: stop("overlay ztd-resource: callers must not be set; the runner reads the report through the Participant")
 json.dump({"route": r}, open(out, "w"), indent=1)
 PY
 }
