@@ -43,6 +43,9 @@ def kept(token, rest):
         return True
     ip = getattr(ip, "ipv4_mapped", None) or ip
     return any(ip in n for n in KEEP if n.version == ip.version)
+# A counter of Envoy /clusters, whose fields are joined by "::": <cluster>::<address>:<port>::<name>::<number>.
+# Only the cluster name can hold an IPv6 address there; the IPv4 rules still read the whole line.
+ENVOY = re.compile(r"(\S+?)::(?:<[a-z-]+>|%s):\d{1,5}::[a-z]+_[a-z_]+::\d+\s*$" % QUAD)
 def is_v4(token):
     parts = token.split(".")
     return len(parts) == 4 and all(len(p) <= 3 or int(p) <= 255 for p in parts)
@@ -51,6 +54,8 @@ def rest(m):
 def v6(line):
     """Each IPv6 address in the line, with the text after it. What has the shape of one and does not
     parse is given too, and so refused."""
+    counter = ENVOY.match(line)
+    line = counter.group(1) if counter else line
     for m in SHORT.finditer(line):
         # A name with colons (std::error, h2::codec) is no address: next to a letter or a digit, an address
         # needs two digits.

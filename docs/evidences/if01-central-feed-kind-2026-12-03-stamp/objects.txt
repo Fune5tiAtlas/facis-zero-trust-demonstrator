@@ -1,6 +1,6 @@
 NAME                                   READY   STATUS    RESTARTS     AGE   IP            NODE                            NOMINATED NODE   READINESS GATES
-pod/entry-writer                       1/1     Running   0            65s   10.244.0.10   if01feed-2b488e-control-plane   <none>           <none>
-pod/ztd-feed-bridge-7c7bcb8884-grl8f   3/3     Running   1 (9s ago)   44s   10.244.0.11   if01feed-2b488e-control-plane   <none>           <none>
+pod/entry-writer                       1/1     Running   0            65s   203.0.113.2   if01feed-2b488e-control-plane   <none>           <none>
+pod/ztd-feed-bridge-7c7bcb8884-grl8f   3/3     Running   1 (9s ago)   44s   203.0.113.3   if01feed-2b488e-control-plane   <none>           <none>
 
 NAME                                              READY   SECRET                ISSUER                       STATUS                                          AGE
 certificate.cert-manager.io/ztd-feed-bridge-ca    True    ztd-feed-bridge-ca    ztd-feed-bridge-selfsigned   Certificate is up to date and has not expired   44s

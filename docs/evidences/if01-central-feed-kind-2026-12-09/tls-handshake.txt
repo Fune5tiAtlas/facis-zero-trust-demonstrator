@@ -1,7 +1,7 @@
 * Host ztd-feed-bridge.ztd-observability.svc:8443 was resolved.
 * IPv6: (none)
-* IPv4: 10.96.97.46
-*   Trying 10.96.97.46:8443...
+* IPv4: 203.0.113.5
+*   Trying 203.0.113.5:8443...
 * ALPN: curl offers h2,http/1.1
 } [5 bytes data]
 * TLSv1.3 (OUT), TLS handshake, Client hello (1):
@@ -35,7 +35,7 @@
 *   Certificate level 0: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256
 *   Certificate level 1: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256
 } [5 bytes data]
-* Connected to ztd-feed-bridge.ztd-observability.svc (10.96.97.46) port 8443
+* Connected to ztd-feed-bridge.ztd-observability.svc (203.0.113.5) port 8443
 * using HTTP/2
 * [HTTP/2] [1] OPENED stream for https://ztd-feed-bridge.ztd-observability.svc:8443/v2/snapshot?run_id=kind-guard-a
 * [HTTP/2] [1] [:method: GET]
