@@ -20,7 +20,8 @@
 #
 # The probe for Keycloak and the TSPA runs in ztd-network-check, the zone's diagnostics namespace
 # (no injection, no default deny). The record is evidence.md, verdict.txt, environment.json and the
-# answers as <name>.json (public documents only); every address is masked.
+# answers as <name>.json (public documents only); every address is masked, and the host of Keycloak
+# is written as keycloak.example.org.
 # Exit: 0 all checks passed; 1-124 failed checks; 125 refused, nothing created.
 set -uo pipefail
 PROOF_NAME=verify-dependencies
@@ -30,6 +31,9 @@ CHART=$REPO/deployment/helm/ztd
 # shellcheck source=scripts/lib/proof.sh disable=SC2034
 . scripts/lib/proof.sh
 proof_refuse_ci
+KC_ISSUER=${FACIS_OIDC_ISSUER:-}
+[[ "$KC_ISSUER" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/realms/facis-ztd$ ]] \
+  || { echo "$PROOF_NAME: set FACIS_OIDC_ISSUER to the realm issuer, https://<the public host of Keycloak>/realms/facis-ztd" >&2; exit 125; }
 CONTEXT=${KUBE_CONTEXT:-$(kubectl config current-context)}
 PROOF_OTHER_CONTEXT="the probes run inside a zone"
 proof_guard_context
@@ -42,9 +46,6 @@ PART=app.kubernetes.io/part-of=verify-dependencies
 RUN=dep-$(date -u +%H%M%S)-$RANDOM
 CURL_IMAGE=docker.io/curlimages/curl:8.10.1@sha256:d9b4541e214bcd85196d6e92e2753ac6d0ea699f0af5741f8c6cccbfcf00ef4b
 EXT_NS=ztd-network-check
-KC_ISSUER=${FACIS_OIDC_ISSUER:-}
-[[ "$KC_ISSUER" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/realms/facis-ztd$ ]] \
-  || { echo "$PROOF_NAME: set FACIS_OIDC_ISSUER to the realm issuer, https://<the public host of Keycloak>/realms/facis-ztd" >&2; exit 125; }
 TSPA_DID=${TSPA_DID:-did:web:tspa.facis.cloud}
 TD=$(yaml_get "$ZONE_VALUES" zone trustDomain 2>/dev/null || true)
 TCR_NS=ztd-mgmt TCR_CALLER_NS=ztd-data TCR_CALLER_SA=atls-gateway
@@ -225,6 +226,10 @@ check $? "every object labelled $PART removed" "${left:-none left}"
 } | jq . >"$EVID/environment.json"
 grep -E '^- (PASS|\*\*FAIL\*\*)' "$OUT" | sed 's/\*\*//g' >"$EVID/verdict.txt"
 if [ "$failures" -eq 0 ]; then echo "verdict: all checks passed" >>"$EVID/verdict.txt"; else echo "verdict: $failures failed" >>"$EVID/verdict.txt"; fi
-for f in "$OUT" "$EVID/verdict.txt" "$EVID/environment.json" "$EVID"/*.json; do proof_mask "$f" >"$f.masked" && mv "$f.masked" "$f"; done
+kc_host=${KC_ISSUER#https://}; kc_host=${kc_host%%[:/]*}
+for f in "$OUT" "$EVID/verdict.txt" "$EVID/environment.json" "$EVID"/*.json; do
+  sed -i "s/${kc_host//./\\.}/keycloak.example.org/gI" "$f"
+  proof_mask "$f" >"$f.masked" && mv "$f.masked" "$f"
+done
 echo "$EVID"
 proof_exit
