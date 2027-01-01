@@ -34,8 +34,8 @@ let bound;
 function context() {
   if (bound) return bound;
   const name = ZONE_A.length ? 'kind-ztd-atls-a' : run('kubectl', ['config', 'current-context'], 8000).trim();
-  const nodes = run('kubectl', ['--context', name, 'get', 'nodes', '-o', 'jsonpath={range .items[*]}{.spec.providerID}{"\\n"}{end}'], 8000).trim().split('\n');
-  if (!nodes.every(id => id.startsWith('kind://'))) throw Error('CFG-NOT-A-KIND-CLUSTER');
+  const nodes = JSON.parse(run('kubectl', ['--context', name, 'get', 'nodes', '-o', 'json'], 8000)).items;
+  if (!nodes.length || !nodes.every(n => n.spec.providerID?.startsWith('kind://'))) throw Error('CFG-NOT-A-KIND-CLUSTER');
   return bound = name;
 }
 const kubectl = (...args) => run('kubectl', ['--context', context(), ...args], 8000);
@@ -124,7 +124,7 @@ module.exports = {
   async apply(kind, target, value) {
     if (kind === 'policy-ref' && target === 'guard-b') {
       const wait = Number(env('ACTIVATION_WAIT', '180'));   // seconds
-      if (!(wait >= 0)) throw Error('CFG-PUBLISHER-CONFIG');
+      if (!(wait >= 0 && wait <= 3600)) throw Error('CFG-PUBLISHER-CONFIG');
       run('helm', ['--kube-context', context(), 'upgrade', 'tsa', env('TSA_CHART', 'deployment/helm/tsa-policy'), '-n', TSA_NS, '--reuse-values',
         '--set', `bundle.ref=${value.bundle}`, '--set', `bundle.revision=${value.revision}`], 60000);
       const deadline = Date.now() + wait * 1000;

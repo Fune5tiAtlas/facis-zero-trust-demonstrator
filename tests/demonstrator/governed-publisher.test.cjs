@@ -369,8 +369,8 @@ test('the policy consumer changes only a kind cluster, and succeeds only once th
   fs.writeFileSync(at('kubectl'), `#!/bin/sh
 case "$*" in
   *current-context*) cat ${at('context')} ;;
-  *"--context kind-tsa get nodes"*) echo kind://docker/tsa/tsa-control-plane ;;
-  *"get nodes"*) echo cloud://node-1 ;;
+  *"--context kind-tsa get nodes"*) echo '{"items":[{"spec":{"providerID":"kind://docker/tsa/tsa-control-plane"}}]}' ;;
+  *"get nodes"*) echo '{"items":[{"spec":{"providerID":"kind://docker/tsa/a"}},{"spec":{}}]}' ;;
   *"--context kind-tsa "*) ;;
   *) exit 1 ;;
 esac
@@ -394,8 +394,10 @@ esac
   fs.writeFileSync(at('context'), 'kind-other');   // a later switch of context moves nothing
   running(value.bundle, 'v2', 'v1');   // the evaluator and the sidecar name different policies
   await assert.rejects(async () => kind.apply('policy-ref', 'guard-b', value), /CFG-NOT-ACTIVATED/);
-  process.env.ACTIVATION_WAIT = '180s';
-  await assert.rejects(async () => kind.apply('policy-ref', 'guard-b', value), /CFG-PUBLISHER-CONFIG/);
+  for (const wait of ['180s', 'Infinity', '-1']) {
+    process.env.ACTIVATION_WAIT = wait;
+    await assert.rejects(async () => kind.apply('policy-ref', 'guard-b', value), /CFG-PUBLISHER-CONFIG/);
+  }
   process.env.ACTIVATION_WAIT = '30';
   setTimeout(() => running(value.bundle, 'v2'), 500);   // activated while it waits
   await kind.apply('policy-ref', 'guard-b', value);
