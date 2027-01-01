@@ -272,8 +272,8 @@ for n in ("ztd-token-store", "ztd-resource", "ztd-participant"):
         bnp = base.get("networkPolicy") or {}
         d["networkPolicy"]["ingressFrom"] = (bnp.get("ingressFrom") or []) + [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "scenario-hooks"}}}]
         d["networkPolicy"]["egress"] = (bnp.get("egress") or []) + [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "ztd-mgmt"}}, "podSelector": {"matchLabels": {"app.kubernetes.io/name": "verification-service"}}}], "ports": [{"port": 8080, "protocol": "TCP"}]}]
-    if n == "ztd-participant":   # a list replaces the base's: keep who the base admits (the entry, on two zones)
-        d["callers"] += [c for c in yaml.safe_load(open(f"{dst}/{n}.yaml")).get("callers") or [] if c not in d["callers"]]
+    if n == "ztd-participant":   # a list replaces the base's: who the base admits (on two zones the entry too), then the runner
+        d["callers"] = yaml.safe_load(open(f"{dst}/{n}.yaml"))["callers"] + d["resetCallers"]
     yaml.safe_dump(d, open(f"{dst}/revocation-route/{n}.yaml", "w"), sort_keys=False)
 PY
 cp -R "$work/kind-slice/revocation-route" "$out/values/revocation-route"
