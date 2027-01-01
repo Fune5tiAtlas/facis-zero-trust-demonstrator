@@ -106,6 +106,44 @@ be supplied by the approved integration. No live publisher is bundled.
   Echoing the requested configuration would invalidate the evidence.
   ORCE exposes a match flag and observation time.
 
+### Local publisher on the team fork
+
+`flows/demonstrator/governed-publisher.cjs` implements the four methods for a
+local demonstrator. Its only write is a pull request on the allow-listed fork
+`Fune5tiAtlas/facis-zero-trust-demonstrator`, head `config/zt45/<change_id>`,
+base a `config/` branch (`config/zt45-local` for the local proof). The head
+branch name makes a retry after a lost acknowledgement find the same PR.
+
+| Kind | Target | File on the config branch | Running consumer |
+| --- | --- | --- | --- |
+| `policy-ref` | `guard-b` | `demonstrator/config/policy-guard-b.json`, `{bundle,revision}` | the `tsa-policy` release's `bundle.ref` and `bundle.revision` ([Activating, governed by Git](tsa-policy.md#activating-governed-by-git)) |
+| `trust-zone` | `zone-a`, `zone-b` | `demonstrator/config/trust-zone.json`, `{zone}` | zone A's attested gateway: `train.pointers` is `[<zone>]`, the trust-scheme pointer its TRAIN check resolves every peer under ([TRAIN resolution](train-resolve.md#the-lookup-key-and-pointer)) |
+
+`bundle` is a digest reference; validation requires the registry tag
+`revision` to resolve to that digest. The selection is a consumer setting, not
+a TRAIN entry, so its file carries no entry identity; one given must be
+complete (`framework` and `uuid`). Validation also requires the declared
+value to be what the consumer is running. The adapter never merges.
+`scripts/governed-config/reconcile.mjs`, run with deployment authority,
+merges an open PR only after an approval by someone other than its author on
+its head commit, with no change request outstanding, and only when the head is
+one commit on the current config branch head. The merge fast-forwards the
+config branch to that head without force, so GitHub refuses it if the branch
+moved after the check; the PR is then closed. The reconciler deploys the config
+branch head when it is such a merged PR's head without a receipt, and then
+writes the receipt `{change_id,revision}` to the `ztd-config-receipts`
+ConfigMap. An older merge without a receipt is superseded and never applied.
+Approvals count only from a human account other than the author and outside
+`EXCLUDED_REVIEWERS`; change requests from anyone still block. `status` reports
+`published` only for that receipt and the merged head, and only when every
+review decision counted was given before the merge. `readBack` asks the
+running consumer: for the policy, the guard's decision and the TSA sidecar's
+last activated bundle; for the zone, one call through zone A's gateway, the
+pointer the resolver was asked under and the gateway's decision
+(`scripts/governed-config/zone.sh probe`).
+`scripts/governed-config/command.cjs` runs one command through the workflow
+with this adapter and the durable journal.
+
 ## Durable publication state
 
 The live adapter requires a synchronous journal. Supply it via
