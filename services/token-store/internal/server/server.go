@@ -180,6 +180,7 @@ func (s *Server) apiRoutes() http.Handler {
 	mux.HandleFunc("POST /internal/substitute", s.handleSubstitute)
 	mux.HandleFunc("POST /internal/retire", s.handleRetire)
 	mux.HandleFunc("POST /internal/acquire", s.handleAcquire)
+	mux.HandleFunc("POST /internal/present", s.handlePresent)
 	return s.correlate(mux)
 }
 

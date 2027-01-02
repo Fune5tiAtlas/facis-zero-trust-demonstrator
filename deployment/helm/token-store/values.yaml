@@ -64,8 +64,9 @@ runtime:
   # in trustDomain: the store's own allow-list (TOKEN_STORE_RETIRE_CALLERS) and a mesh rule for that
   # path only. Empty: the endpoint refuses every caller and no rule is rendered.
   retireCallers: []  # - {namespace: ztd-data, name: scenario-hooks}
-  # Callers of POST /internal/acquire (the revocation run's explicit acquisition of a named route), as
-  # retireCallers: the store's allow-list (TOKEN_STORE_ACQUIRE_CALLERS) and a mesh rule for that path only.
+  # Callers of POST /internal/acquire (the revocation run's explicit acquisition of a named route) and of
+  # POST /internal/present (its credential presented for a probe, no token), as retireCallers: the store's
+  # allow-list (TOKEN_STORE_ACQUIRE_CALLERS) and a mesh rule for those two paths only.
   acquireCallers: []  # - {namespace: ztd-data, name: scenario-hooks}
   # A second Secret holding a presentation holder's files, mounted read-only at
   # /var/run/token-store/holder, these two keys only: credential.sdjwt (the SD-JWT credential) and
