@@ -397,8 +397,8 @@ test('a live journey runs the seven steps in order under one run ID and shows no
   assert.deepEqual([row.action,row.state,row.runId,row.runResult],['run','completed',runId,'passed']);
   for (const text of [JSON.stringify(res.body),JSON.stringify(status),f.audit()])
     assert.doesNotMatch(text,/private-report-id|runner-bearer/);
-  // A reset ends what the page shows of the run; its audit record stays.
-  assert.equal((await f.h.hook('reset')).statusCode,200);
+  // A revoke or a reset ends what the page shows of the run; its audit record stays.
+  assert.equal((await f.h.hook('revoke',profile)).statusCode,200);
   assert.equal((await f.h.status()).scenarioRun,null);
   assert.match(f.audit(),new RegExp(runId));
 });
@@ -450,6 +450,7 @@ test('after a revoke the journey stops where the credential is presented and not
   assert.equal((await f.h.status()).scenarioState,'revoked');
   assert.ok(fs.existsSync(f.recoveryFile));
   assert.equal((await f.h.hook('reset')).statusCode,200);
+  assert.equal((await f.h.status()).scenarioRun,null);
 });
 
 test('a journey whose channel or decision never reached the feed is UNKNOWN and not passed',async t=>{
