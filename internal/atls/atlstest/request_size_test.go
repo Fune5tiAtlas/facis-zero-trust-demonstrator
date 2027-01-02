@@ -91,7 +91,7 @@ func requestCache(t *testing.T, end, peer *Zone, state string) (string, int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cache, err := grpcapi.NewCMCServiceClient(conn).PeerCache(ctx, &grpcapi.PeerCacheRequest{Version: grpcapi.GetVersion(), Peer: id}, grpc.WaitForReady(true))
