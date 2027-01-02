@@ -397,6 +397,36 @@ test('IF-06 cannot release a pending publication on failed journal write or reac
   assert.equal(f.state.locked,true);
 });
 
+test('stopping an identity flow releases its own lease and restores a pending review on rebind',async()=>{
+  const f=await setup();
+  let snapshot={version:1,active:null,records:[]};
+  const journal={load:()=>snapshot,save(s){snapshot=s;return true;}};
+  const start=()=>f.make({fixtureOnly:false,journal});
+  const first=start();
+  const request=await first.command('config-submit',b,operator);
+  assert.equal(request.data.progress,'review');
+  assert.equal(f.state.locked,true);
+  const old=JSON.stringify(snapshot);
+  const stop=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../flows/demonstrator/identity_flow.json')))
+    .find(n=>n.id==='facis-native-identity-engine').finalize;
+  const context={_facisAuth:{governed:first,reset(){}}};
+  new Function('context','global',stop)(context,{set(){}});
+  assert.equal(context._facisAuth,null);
+  assert.equal(f.state.locked,false);
+  assert.equal(JSON.stringify(snapshot),old);
+  const next=start();
+  assert.ok(next.enabled && next.busy() && f.state.locked);
+  first.stop();
+  assert.equal(f.state.locked,true);
+  assert.equal((await next.command('config-submit',b,operator)).status,409);
+  assert.equal((await next.command('config-status',id(request),observer)).data.progress,'review');
+  f.state.stage='published'; f.state.value=b; f.state.rev=ref(1);
+  assert.equal((await next.command('config-status',id(request),observer)).data.progress,'verified');
+  assert.equal(f.state.locked,false);
+  assert.equal(snapshot.active,null);
+  assert.equal(f.state.submitted.length,1);
+});
+
 test('late status callback from retired flow cannot overwrite a reconciled journal',async()=>{
   const f=await setup();
   let snapshot={version:1,active:null,records:[]};
