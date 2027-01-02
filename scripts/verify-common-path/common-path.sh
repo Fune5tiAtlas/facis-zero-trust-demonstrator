@@ -46,7 +46,7 @@ cd "$root"
 . scripts/tools/pins.env
 
 die() { echo "common-path: $*" >&2; exit 125; }
-run=""; out=""; resume=""
+run=""; out=""; resume=""; zone_only=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --run) run=${2:-}; shift 2 ;;
