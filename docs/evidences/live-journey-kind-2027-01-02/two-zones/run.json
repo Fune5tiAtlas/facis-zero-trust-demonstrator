@@ -1,0 +1,202 @@
+{
+ "answer": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "data": {
+    "scenario": {
+     "attemptId": "nDBPwANmR9szqcUeGlmSkL0ml0c9n_ZCAb0XR0akuoE",
+     "runId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5",
+     "hook": "run",
+     "operator": "demo-operator",
+     "input": {},
+     "baseline": {},
+     "at": "2027-01-02T01:04:05.269Z",
+     "outcome": "ok",
+     "recovery": false,
+     "readBack": [
+      {
+       "step": "read-report",
+       "result": {
+        "outcome": "success"
+       },
+       "at": "2027-01-02T01:03:59.256Z"
+      }
+     ],
+     "steps": [
+      {
+       "step": "reset-participant",
+       "result": {
+        "state": "idle",
+        "history": [
+         {
+          "state": "idle",
+          "reason": "reset"
+         }
+        ]
+       },
+       "at": "2027-01-02T01:02:56.239Z"
+      },
+      {
+       "step": "observe-bootstrap",
+       "result": "ready",
+       "at": "2027-01-02T01:02:57.255Z"
+      },
+      {
+       "step": "rotate-credential",
+       "result": true,
+       "at": "2027-01-02T01:03:58.389Z"
+      },
+      {
+       "step": "verify-revocation",
+       "result": "verified",
+       "at": "2027-01-02T01:03:58.426Z"
+      },
+      {
+       "step": "retire-fixture-token",
+       "result": true,
+       "at": "2027-01-02T01:03:58.443Z"
+      },
+      {
+       "step": "acquire-route",
+       "result": {
+        "outcome": "activated"
+       },
+       "at": "2027-01-02T01:03:58.746Z"
+      },
+      {
+       "step": "read-report",
+       "result": {
+        "outcome": "success"
+       },
+       "at": "2027-01-02T01:03:59.256Z"
+      }
+     ],
+     "run": {
+      "runId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5",
+      "startedAt": "2027-01-02T01:02:55.216Z",
+      "result": "passed",
+      "steps": [
+       {
+        "id": "registration",
+        "state": "passed",
+        "requestId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5-reset-participant 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-observe-bootstrap",
+        "at": "2027-01-02T01:02:57.255Z"
+       },
+       {
+        "id": "issued",
+        "state": "passed",
+        "requestId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5-rotate-credential",
+        "at": "2027-01-02T01:03:58.389Z"
+       },
+       {
+        "id": "presented",
+        "state": "passed",
+        "requestId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5-verify-revocation",
+        "at": "2027-01-02T01:03:58.426Z"
+       },
+       {
+        "id": "token",
+        "state": "passed",
+        "requestId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5-retire-fixture-token 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-acquire-route",
+        "at": "2027-01-02T01:03:58.747Z"
+       },
+       {
+        "id": "channel",
+        "state": "passed",
+        "source": "gateway-a",
+        "matchedByTime": true,
+        "at": "2027-01-02T01:03:59.13637143Z",
+        "requestId": "gateway-a-1709f7ef93dbdcf1d52079e0/1",
+        "detail": "binding_sha256=79915b777633f5f4b64206e5d7987f012e709fc1d804033350caa140bd4d712c peer=spiffe://zone-b/gateway"
+       },
+       {
+        "id": "decision",
+        "state": "passed",
+        "source": "guard-a",
+        "matchedByTime": true,
+        "at": "2027-01-02T01:03:59.157733013Z",
+        "requestId": "guard-20270102T005651.989838177Z/1",
+        "detail": "spiffe://kind.facis-ztd.local/ns/ztd-data/sa/ztd-participant POST http://ztd-guard:8080/demo"
+       },
+       {
+        "id": "response",
+        "state": "passed",
+        "requestId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5-read-report",
+        "at": "2027-01-02T01:03:59.256Z"
+       }
+      ],
+      "finishedAt": "2027-01-02T01:04:05.269Z"
+     },
+     "mode": "live",
+     "fixtureOnly": false
+    }
+   }
+  }
+ },
+ "run": {
+  "runId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5",
+  "startedAt": "2027-01-02T01:02:55.216Z",
+  "result": "passed",
+  "steps": [
+   {
+    "id": "registration",
+    "state": "passed",
+    "requestId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5-reset-participant 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-observe-bootstrap",
+    "at": "2027-01-02T01:02:57.255Z"
+   },
+   {
+    "id": "issued",
+    "state": "passed",
+    "requestId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5-rotate-credential",
+    "at": "2027-01-02T01:03:58.389Z"
+   },
+   {
+    "id": "presented",
+    "state": "passed",
+    "requestId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5-verify-revocation",
+    "at": "2027-01-02T01:03:58.426Z"
+   },
+   {
+    "id": "token",
+    "state": "passed",
+    "requestId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5-retire-fixture-token 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-acquire-route",
+    "at": "2027-01-02T01:03:58.747Z"
+   },
+   {
+    "id": "channel",
+    "state": "passed",
+    "source": "gateway-a",
+    "matchedByTime": true,
+    "at": "2027-01-02T01:03:59.13637143Z",
+    "requestId": "gateway-a-1709f7ef93dbdcf1d52079e0/1",
+    "detail": "binding_sha256=79915b777633f5f4b64206e5d7987f012e709fc1d804033350caa140bd4d712c peer=spiffe://zone-b/gateway"
+   },
+   {
+    "id": "decision",
+    "state": "passed",
+    "source": "guard-a",
+    "matchedByTime": true,
+    "at": "2027-01-02T01:03:59.157733013Z",
+    "requestId": "guard-20270102T005651.989838177Z/1",
+    "detail": "spiffe://kind.facis-ztd.local/ns/ztd-data/sa/ztd-participant POST http://ztd-guard:8080/demo"
+   },
+   {
+    "id": "response",
+    "state": "passed",
+    "requestId": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5-read-report",
+    "at": "2027-01-02T01:03:59.256Z"
+   }
+  ],
+  "finishedAt": "2027-01-02T01:04:05.269Z"
+ },
+ "operator": [
+  "Registration Passed Request ID: 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-reset-participant 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-observe-bootstrap 2027-01-02T01:02:57.255Z",
+  "Credential issued Passed Request ID: 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-rotate-credential 2027-01-02T01:03:58.389Z",
+  "Credential presented Passed Request ID: 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-verify-revocation 2027-01-02T01:03:58.426Z",
+  "Token issued Passed Request ID: 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-retire-fixture-token 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-acquire-route 2027-01-02T01:03:58.747Z",
+  "Attested channel Passed binding_sha256=79915b777633f5f4b64206e5d7987f012e709fc1d804033350caa140bd4d712c peer=spiffe://zone-b/gateway gateway-a event, matched by time: gateway-a-1709f7ef93dbdcf1d52079e0/1 2027-01-02T01:03:59.13637143Z",
+  "Guard decision Passed spiffe://kind.facis-ztd.local/ns/ztd-data/sa/ztd-participant POST http://ztd-guard:8080/demo guard-a event, matched by time: guard-20270102T005651.989838177Z/1 2027-01-02T01:03:59.157733013Z",
+  "Response Passed Request ID: 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-read-report 2027-01-02T01:03:59.256Z"
+ ]
+}

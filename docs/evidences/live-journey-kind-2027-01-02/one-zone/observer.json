@@ -1,0 +1,16 @@
+{
+ "steps": [
+  "Registration Passed Request ID: e1e1810c-ddda-4cc0-9fc0-64912719b28a-reset-participant e1e1810c-ddda-4cc0-9fc0-64912719b28a-observe-bootstrap 2027-01-02T01:38:57.471Z",
+  "Credential issued Passed Request ID: e1e1810c-ddda-4cc0-9fc0-64912719b28a-rotate-credential 2027-01-02T01:39:22.546Z",
+  "Credential presented Passed Request ID: e1e1810c-ddda-4cc0-9fc0-64912719b28a-verify-revocation 2027-01-02T01:39:22.577Z",
+  "Token issued Passed Request ID: e1e1810c-ddda-4cc0-9fc0-64912719b28a-retire-fixture-token e1e1810c-ddda-4cc0-9fc0-64912719b28a-acquire-route 2027-01-02T01:39:22.881Z",
+  "Attested channel Unknown VIS-STALE · No event of this run from gateway-a reached the security feed.",
+  "Guard decision Passed spiffe://kind.facis-ztd.local/ns/ztd-data/sa/ztd-participant POST http://ztd-guard:8080/demo guard-b event, matched by time: guard-20270102T013434.655314793Z/1 2027-01-02T01:39:22.89521501Z",
+  "Response Passed Request ID: e1e1810c-ddda-4cc0-9fc0-64912719b28a-read-report 2027-01-02T01:39:22.903Z"
+ ],
+ "runButton": "disabled",
+ "direct": [
+  403,
+  "UI-NOT-AUTHORISED"
+ ]
+}

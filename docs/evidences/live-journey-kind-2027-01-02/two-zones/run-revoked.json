@@ -1,0 +1,162 @@
+{
+ "answer": {
+  "status": 200,
+  "body": {
+   "ok": true,
+   "data": {
+    "scenario": {
+     "attemptId": "Yg1d1oauxwEXQNycUTj_1IHPHZ0lS0MRsXAlWvpkwpE",
+     "runId": "8173b3ee-a400-4827-8979-7a914b818e90",
+     "hook": "run",
+     "operator": "demo-operator",
+     "input": {},
+     "baseline": {
+      "status": 0
+     },
+     "at": "2027-01-02T01:06:35.731Z",
+     "outcome": "ok",
+     "recovery": false,
+     "previousAttemptId": "U36X5hLPqTK_cJKem4nVAD9tCuy387TQZBqEhuXjBKk",
+     "readBack": [],
+     "steps": [
+      {
+       "step": "reset-participant",
+       "result": {
+        "state": "idle",
+        "history": [
+         {
+          "state": "idle",
+          "reason": "reset"
+         }
+        ]
+       },
+       "at": "2027-01-02T01:05:10.567Z"
+      },
+      {
+       "step": "observe-bootstrap",
+       "result": "ready",
+       "at": "2027-01-02T01:05:11.583Z"
+      },
+      {
+       "step": "rotate-credential",
+       "result": true,
+       "at": "2027-01-02T01:06:35.712Z"
+      },
+      {
+       "step": "verify-revocation",
+       "result": "revoked",
+       "at": "2027-01-02T01:06:35.731Z"
+      }
+     ],
+     "run": {
+      "runId": "8173b3ee-a400-4827-8979-7a914b818e90",
+      "startedAt": "2027-01-02T01:05:09.545Z",
+      "result": "refused",
+      "steps": [
+       {
+        "id": "registration",
+        "state": "passed",
+        "requestId": "8173b3ee-a400-4827-8979-7a914b818e90-reset-participant 8173b3ee-a400-4827-8979-7a914b818e90-observe-bootstrap",
+        "at": "2027-01-02T01:05:11.583Z"
+       },
+       {
+        "id": "issued",
+        "state": "passed",
+        "requestId": "8173b3ee-a400-4827-8979-7a914b818e90-rotate-credential",
+        "at": "2027-01-02T01:06:35.713Z"
+       },
+       {
+        "id": "presented",
+        "state": "failed",
+        "requestId": "8173b3ee-a400-4827-8979-7a914b818e90-verify-revocation",
+        "at": "2027-01-02T01:06:35.731Z",
+        "reason": "CRED-REVOKED",
+        "message": "The credential is revoked."
+       },
+       {
+        "id": "token",
+        "state": "not_run"
+       },
+       {
+        "id": "channel",
+        "state": "not_run",
+        "source": "gateway-a",
+        "matchedByTime": true
+       },
+       {
+        "id": "decision",
+        "state": "not_run",
+        "source": "guard-a",
+        "matchedByTime": true
+       },
+       {
+        "id": "response",
+        "state": "not_run"
+       }
+      ],
+      "finishedAt": "2027-01-02T01:06:35.731Z"
+     },
+     "mode": "live",
+     "fixtureOnly": false
+    }
+   }
+  }
+ },
+ "run": {
+  "runId": "8173b3ee-a400-4827-8979-7a914b818e90",
+  "startedAt": "2027-01-02T01:05:09.545Z",
+  "result": "refused",
+  "steps": [
+   {
+    "id": "registration",
+    "state": "passed",
+    "requestId": "8173b3ee-a400-4827-8979-7a914b818e90-reset-participant 8173b3ee-a400-4827-8979-7a914b818e90-observe-bootstrap",
+    "at": "2027-01-02T01:05:11.583Z"
+   },
+   {
+    "id": "issued",
+    "state": "passed",
+    "requestId": "8173b3ee-a400-4827-8979-7a914b818e90-rotate-credential",
+    "at": "2027-01-02T01:06:35.713Z"
+   },
+   {
+    "id": "presented",
+    "state": "failed",
+    "requestId": "8173b3ee-a400-4827-8979-7a914b818e90-verify-revocation",
+    "at": "2027-01-02T01:06:35.731Z",
+    "reason": "CRED-REVOKED",
+    "message": "The credential is revoked."
+   },
+   {
+    "id": "token",
+    "state": "not_run"
+   },
+   {
+    "id": "channel",
+    "state": "not_run",
+    "source": "gateway-a",
+    "matchedByTime": true
+   },
+   {
+    "id": "decision",
+    "state": "not_run",
+    "source": "guard-a",
+    "matchedByTime": true
+   },
+   {
+    "id": "response",
+    "state": "not_run"
+   }
+  ],
+  "finishedAt": "2027-01-02T01:06:35.731Z"
+ },
+ "operator": [
+  "Registration Passed Request ID: 8173b3ee-a400-4827-8979-7a914b818e90-reset-participant 8173b3ee-a400-4827-8979-7a914b818e90-observe-bootstrap 2027-01-02T01:05:11.583Z",
+  "Credential issued Passed Request ID: 8173b3ee-a400-4827-8979-7a914b818e90-rotate-credential 2027-01-02T01:06:35.713Z",
+  "Credential presented Failed CRED-REVOKED · The credential is revoked. Request ID: 8173b3ee-a400-4827-8979-7a914b818e90-verify-revocation 2027-01-02T01:06:35.731Z",
+  "Token issued Not run",
+  "Attested channel Not run",
+  "Guard decision Not run",
+  "Response Not run"
+ ]
+}

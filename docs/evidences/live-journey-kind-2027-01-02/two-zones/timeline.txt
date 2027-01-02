@@ -1,0 +1,14 @@
+2027-01-02T00:56:23Z  The guard named for zone B, the runner opened to the cluster's pods
+2027-01-02T00:57:09Z  Two zones: the channel's record, zone B's short connections, the entry to the Participant, the report from zone B
+2027-01-02T00:58:09Z  cert-manager, when the zone has none
+2027-01-02T00:59:11Z  The node collector and the central entry (rendered chain, two processes)
+2027-01-02T00:59:41Z  The feed bridge (tls-proxy) and its forwarder
+2027-01-02T00:59:47Z  The ORCE's live settings: the block of docs/ztd-runtime-setup.md, the modules, the bearer and the state
+2027-01-02T00:59:47Z  Local CA and the TLS front's certificate for ui.zt74.test and id.zt74.test
+2027-01-02T00:59:47Z  Keycloak with PostgreSQL and the facis-ztd realm
+2027-01-02T00:59:48Z  The application ORCE's user directory: the image's /data, then install.mjs apply --initialize
+2027-01-02T01:00:21Z  The TLS front and the application ORCE
+2027-01-02T01:01:24Z  Port-forward the front and the startup check (anonymous 401, flow build, nine assets)
+2027-01-02T01:01:30Z  The browser: reset, run, revoke, run again, reset, and the observer
+2027-01-02T01:07:40Z  Checks
+2027-01-02T01:07:55Z  done

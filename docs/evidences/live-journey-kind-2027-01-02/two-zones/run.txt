@@ -1,0 +1,4 @@
+feed-bridge: kind-registry-atls:5000/feed-bridge@sha256:8c9de9f48581cf996365448b9e936afe6f8cc179ab6b3fe3706c4f429f4c70f5
+application ORCE digest: 127.0.0.1:5007/xfsc-orce@sha256:52e4f98ff21a45225525057612f065ee8b32234f1f444d61cc83efded2949b80
+application ORCE as run: kind-registry-atls:5000/xfsc-orce@sha256:52e4f98ff21a45225525057612f065ee8b32234f1f444d61cc83efded2949b80
+expected flow build: d3df3ec7cf371e836b6c635db9b295d8ccae20574c9b15aa76b7815f27ed414b

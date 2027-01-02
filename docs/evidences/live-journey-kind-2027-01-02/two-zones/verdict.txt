@@ -1,0 +1,22 @@
+PASS  1 the operator's reset in the browser restored the baseline
+PASS  2 the run passed its seven steps
+PASS  3 the browser shows the seven steps, the channel as passed
+PASS  4 the new credential's record names the run
+PASS  P1 zone B's caller sent the run's report once, through its zone gateway, and was answered 200
+PASS  P2 the report opened the channel it went through: the only one, and the only request, since zone B's attested gateway was replaced; mutually attested, one binding in both zones' records
+PASS  P3 the channel the run shows is that one: zone A's own event, with the digest of the same binding
+PASS  P4 zone A's entry took one report until the answer, after it was sent, for the Participant, and answered 200
+PASS  5 the record of the participant names the run's report call
+PASS  5 the record of the resource names the run's report call
+PASS  6 the decision shown is the guard's own event and its only one while the report was out: allowed, for the Participant
+PASS  7 the token acquired in the run is the one put on the report's call: the store's only substitution while the report was out, and the resource's only request
+PASS  7 the resource verified that route's token for the report: its client, not the Participant's own
+PASS  9 no token or report call of the refused run reached a service, and each log holds the report sent after it
+PASS  P5 the refused run sent no report from zone B and opened no channel, and each gateway's log holds the report sent after it
+PASS  8 after the revocation the run stops at the presentation with CRED-REVOKED
+PASS  10 the observer sees the run and cannot start it: no usable button, and 403 when asked directly
+PASS  10 at a phone's width the seven steps fit the page, without a sideways scroll
+PASS  11 the audit record holds both runs
+PASS  12 a last reset restored the baseline
+PASS  13 no record holds a password of the run, the runner's bearer, a JWT or a private key
+PASS  14 the guard, the store's routes and the runner are as the run found them, and ready

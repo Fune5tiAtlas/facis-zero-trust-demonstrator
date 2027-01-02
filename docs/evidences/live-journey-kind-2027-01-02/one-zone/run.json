@@ -1,0 +1,205 @@
+{
+ "answer": {
+  "status": 503,
+  "body": {
+   "ok": false,
+   "error": {
+    "code": "SCENARIO_RUN_UNCONFIRMED",
+    "step": "feed-events"
+   },
+   "data": {
+    "scenario": {
+     "attemptId": "aUiQeZmIz2ROnqS47tKIb_eOu0cVReRBcGW4Q47O8sQ",
+     "runId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a",
+     "hook": "run",
+     "operator": "demo-operator",
+     "input": {},
+     "baseline": {},
+     "at": "2027-01-02T01:40:22.975Z",
+     "outcome": "SCENARIO_RUN_UNCONFIRMED",
+     "step": "feed-events",
+     "recovery": false,
+     "readBack": [
+      {
+       "step": "read-report",
+       "result": {
+        "outcome": "success"
+       },
+       "at": "2027-01-02T01:39:22.903Z"
+      }
+     ],
+     "steps": [
+      {
+       "step": "reset-participant",
+       "result": {
+        "state": "idle",
+        "history": [
+         {
+          "state": "idle",
+          "reason": "reset"
+         }
+        ]
+       },
+       "at": "2027-01-02T01:38:56.461Z"
+      },
+      {
+       "step": "observe-bootstrap",
+       "result": "ready",
+       "at": "2027-01-02T01:38:57.471Z"
+      },
+      {
+       "step": "rotate-credential",
+       "result": true,
+       "at": "2027-01-02T01:39:22.546Z"
+      },
+      {
+       "step": "verify-revocation",
+       "result": "verified",
+       "at": "2027-01-02T01:39:22.577Z"
+      },
+      {
+       "step": "retire-fixture-token",
+       "result": true,
+       "at": "2027-01-02T01:39:22.591Z"
+      },
+      {
+       "step": "acquire-route",
+       "result": {
+        "outcome": "activated"
+       },
+       "at": "2027-01-02T01:39:22.881Z"
+      },
+      {
+       "step": "read-report",
+       "result": {
+        "outcome": "success"
+       },
+       "at": "2027-01-02T01:39:22.903Z"
+      }
+     ],
+     "run": {
+      "runId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a",
+      "startedAt": "2027-01-02T01:38:55.444Z",
+      "result": "unconfirmed",
+      "steps": [
+       {
+        "id": "registration",
+        "state": "passed",
+        "requestId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a-reset-participant e1e1810c-ddda-4cc0-9fc0-64912719b28a-observe-bootstrap",
+        "at": "2027-01-02T01:38:57.471Z"
+       },
+       {
+        "id": "issued",
+        "state": "passed",
+        "requestId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a-rotate-credential",
+        "at": "2027-01-02T01:39:22.546Z"
+       },
+       {
+        "id": "presented",
+        "state": "passed",
+        "requestId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a-verify-revocation",
+        "at": "2027-01-02T01:39:22.577Z"
+       },
+       {
+        "id": "token",
+        "state": "passed",
+        "requestId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a-retire-fixture-token e1e1810c-ddda-4cc0-9fc0-64912719b28a-acquire-route",
+        "at": "2027-01-02T01:39:22.881Z"
+       },
+       {
+        "id": "channel",
+        "state": "unknown",
+        "source": "gateway-a",
+        "matchedByTime": true,
+        "reason": "VIS-STALE",
+        "message": "No event of this run from gateway-a reached the security feed."
+       },
+       {
+        "id": "decision",
+        "state": "passed",
+        "source": "guard-b",
+        "matchedByTime": true,
+        "at": "2027-01-02T01:39:22.89521501Z",
+        "requestId": "guard-20270102T013434.655314793Z/1",
+        "detail": "spiffe://kind.facis-ztd.local/ns/ztd-data/sa/ztd-participant POST http://ztd-guard:8080/demo"
+       },
+       {
+        "id": "response",
+        "state": "passed",
+        "requestId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a-read-report",
+        "at": "2027-01-02T01:39:22.903Z"
+       }
+      ],
+      "finishedAt": "2027-01-02T01:40:22.975Z"
+     },
+     "mode": "live",
+     "fixtureOnly": false
+    }
+   }
+  }
+ },
+ "run": {
+  "runId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a",
+  "startedAt": "2027-01-02T01:38:55.444Z",
+  "result": "unconfirmed",
+  "steps": [
+   {
+    "id": "registration",
+    "state": "passed",
+    "requestId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a-reset-participant e1e1810c-ddda-4cc0-9fc0-64912719b28a-observe-bootstrap",
+    "at": "2027-01-02T01:38:57.471Z"
+   },
+   {
+    "id": "issued",
+    "state": "passed",
+    "requestId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a-rotate-credential",
+    "at": "2027-01-02T01:39:22.546Z"
+   },
+   {
+    "id": "presented",
+    "state": "passed",
+    "requestId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a-verify-revocation",
+    "at": "2027-01-02T01:39:22.577Z"
+   },
+   {
+    "id": "token",
+    "state": "passed",
+    "requestId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a-retire-fixture-token e1e1810c-ddda-4cc0-9fc0-64912719b28a-acquire-route",
+    "at": "2027-01-02T01:39:22.881Z"
+   },
+   {
+    "id": "channel",
+    "state": "unknown",
+    "source": "gateway-a",
+    "matchedByTime": true,
+    "reason": "VIS-STALE",
+    "message": "No event of this run from gateway-a reached the security feed."
+   },
+   {
+    "id": "decision",
+    "state": "passed",
+    "source": "guard-b",
+    "matchedByTime": true,
+    "at": "2027-01-02T01:39:22.89521501Z",
+    "requestId": "guard-20270102T013434.655314793Z/1",
+    "detail": "spiffe://kind.facis-ztd.local/ns/ztd-data/sa/ztd-participant POST http://ztd-guard:8080/demo"
+   },
+   {
+    "id": "response",
+    "state": "passed",
+    "requestId": "e1e1810c-ddda-4cc0-9fc0-64912719b28a-read-report",
+    "at": "2027-01-02T01:39:22.903Z"
+   }
+  ],
+  "finishedAt": "2027-01-02T01:40:22.975Z"
+ },
+ "operator": [
+  "Registration Passed Request ID: e1e1810c-ddda-4cc0-9fc0-64912719b28a-reset-participant e1e1810c-ddda-4cc0-9fc0-64912719b28a-observe-bootstrap 2027-01-02T01:38:57.471Z",
+  "Credential issued Passed Request ID: e1e1810c-ddda-4cc0-9fc0-64912719b28a-rotate-credential 2027-01-02T01:39:22.546Z",
+  "Credential presented Passed Request ID: e1e1810c-ddda-4cc0-9fc0-64912719b28a-verify-revocation 2027-01-02T01:39:22.577Z",
+  "Token issued Passed Request ID: e1e1810c-ddda-4cc0-9fc0-64912719b28a-retire-fixture-token e1e1810c-ddda-4cc0-9fc0-64912719b28a-acquire-route 2027-01-02T01:39:22.881Z",
+  "Attested channel Unknown VIS-STALE · No event of this run from gateway-a reached the security feed.",
+  "Guard decision Passed spiffe://kind.facis-ztd.local/ns/ztd-data/sa/ztd-participant POST http://ztd-guard:8080/demo guard-b event, matched by time: guard-20270102T013434.655314793Z/1 2027-01-02T01:39:22.89521501Z",
+  "Response Passed Request ID: e1e1810c-ddda-4cc0-9fc0-64912719b28a-read-report 2027-01-02T01:39:22.903Z"
+ ]
+}

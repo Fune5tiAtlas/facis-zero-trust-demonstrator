@@ -103,7 +103,7 @@ Two settings of the zones decide whether a run can pass:
   own scope. Otherwise the steps pass with two different tokens: ORCE does not compare them, the store's log does.
 
 The kind proofs are `scripts/verify-live-journey/`: on one zone step 5 is `Unknown`; on two zones
-(`two-zones.sh`) all seven pass. There the report starts in zone B, which opens the channel, and `guard-a`
+(`two-zones.sh`) all seven pass ([record](evidences/live-journey-kind-2027-01-02/README.md)). There the report starts in zone B, which opens the channel, and `guard-a`
 decides; the placement in [Conventions](#conventions) is not proved by it.
 
 Step 1 is live: the connector emits `registered` with the new `client_id` in `detail` on an

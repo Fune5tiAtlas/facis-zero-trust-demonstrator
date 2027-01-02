@@ -1,0 +1,16 @@
+{
+ "steps": [
+  "Registration Passed Request ID: 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-reset-participant 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-observe-bootstrap 2027-01-02T01:02:57.255Z",
+  "Credential issued Passed Request ID: 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-rotate-credential 2027-01-02T01:03:58.389Z",
+  "Credential presented Passed Request ID: 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-verify-revocation 2027-01-02T01:03:58.426Z",
+  "Token issued Passed Request ID: 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-retire-fixture-token 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-acquire-route 2027-01-02T01:03:58.747Z",
+  "Attested channel Passed binding_sha256=79915b777633f5f4b64206e5d7987f012e709fc1d804033350caa140bd4d712c peer=spiffe://zone-b/gateway gateway-a event, matched by time: gateway-a-1709f7ef93dbdcf1d52079e0/1 2027-01-02T01:03:59.13637143Z",
+  "Guard decision Passed spiffe://kind.facis-ztd.local/ns/ztd-data/sa/ztd-participant POST http://ztd-guard:8080/demo guard-a event, matched by time: guard-20270102T005651.989838177Z/1 2027-01-02T01:03:59.157733013Z",
+  "Response Passed Request ID: 509a8cc6-3a85-47ed-968b-d3c1308dc4f5-read-report 2027-01-02T01:03:59.256Z"
+ ],
+ "runButton": "disabled",
+ "direct": [
+  403,
+  "UI-NOT-AUTHORISED"
+ ]
+}

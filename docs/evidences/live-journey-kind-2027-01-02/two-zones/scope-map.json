@@ -1,0 +1,16 @@
+[
+  {
+    "role": "viewer",
+    "scopes": [
+      "report:summary"
+    ]
+  },
+  {
+    "role": "participant",
+    "entitlement": "read",
+    "scopes": [
+      "report:summary"
+    ]
+  }
+]
+

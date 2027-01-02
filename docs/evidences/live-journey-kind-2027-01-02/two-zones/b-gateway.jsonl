@@ -1,0 +1,1 @@
+{"at": "2027-01-02T01:04:05.764877669Z", "flags": "-", "method": "POST", "path": "/demo", "peer": "ztd-edge.ztd-data.svc.cluster.local", "request_id": "509a8cc6-3a85-47ed-968b-d3c1308dc4f5-read-report", "role": "egress:zone-a", "status": 200, "time": "2027-01-02T01:03:59.094Z", "tls": "TLSv1.3", "upstream": "203.0.113.1:8080", "user_agent": "curl/8.10.1"}

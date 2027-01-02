@@ -1,0 +1,13 @@
+{"at": "2027-01-02T01:38:00.551276208Z", "msg": "upstream token acquired", "route": "participant-reader", "token_id": "65bc2dce-ffe6-4307-ae44-1f928fc5ff32"}
+{"at": "2027-01-02T01:38:00.551307958Z", "msg": "upstream token renewed", "route": "participant-reader", "token_id": "65bc2dce-ffe6-4307-ae44-1f928fc5ff32"}
+{"at": "2027-01-02T01:39:22.587362552Z", "msg": "route retired", "route": "participant-reader", "token_id": null}
+{"at": "2027-01-02T01:39:22.878843302Z", "msg": "upstream token acquired", "route": "participant-reader", "token_id": "5d17a139-1d73-4f5e-a6f7-bd58ddab0b22"}
+{"at": "2027-01-02T01:39:22.878858719Z", "msg": "explicit acquisition activated", "route": "participant-reader", "token_id": "5d17a139-1d73-4f5e-a6f7-bd58ddab0b22"}
+{"at": "2027-01-02T01:39:22.894892427Z", "msg": "upstream token substituted", "route": null, "token_id": "5d17a139-1d73-4f5e-a6f7-bd58ddab0b22"}
+{"at": "2027-01-02T01:40:30.499047916Z", "msg": "upstream token acquired", "route": "report-summary", "token_id": "024a078d-0b4e-425a-a269-afb62ba472be"}
+{"at": "2027-01-02T01:40:30.499070666Z", "msg": "upstream token renewed", "route": "report-summary", "token_id": "024a078d-0b4e-425a-a269-afb62ba472be"}
+{"at": "2027-01-02T01:41:27.007603721Z", "msg": "route retired", "route": "participant-reader", "token_id": null}
+{"at": "2027-01-02T01:41:27.151379179Z", "msg": "upstream acquisition refused or failed", "route": "participant-reader", "token_id": ""}
+{"at": "2027-01-02T01:41:27.151411762Z", "msg": "explicit acquisition refused", "route": "participant-reader", "token_id": null}
+{"at": "2027-01-02T01:42:50.151058926Z", "msg": "upstream token acquired", "route": "participant-reader", "token_id": "89ce468e-e911-4281-bed7-b08e8b65c830"}
+{"at": "2027-01-02T01:42:50.154309926Z", "msg": "upstream token substituted", "route": null, "token_id": "89ce468e-e911-4281-bed7-b08e8b65c830"}

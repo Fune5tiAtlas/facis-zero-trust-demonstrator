@@ -1,0 +1,4 @@
+feed-bridge: kind-registry-revocation-route:5000/feed-bridge@sha256:9a6745d8e0aa4096cea67f89ee895df27e52286d5d0881dad3af250606e2a40b
+application ORCE digest: 127.0.0.1:5007/xfsc-orce@sha256:52e4f98ff21a45225525057612f065ee8b32234f1f444d61cc83efded2949b80
+application ORCE as run: kind-registry-revocation-route:5000/xfsc-orce@sha256:52e4f98ff21a45225525057612f065ee8b32234f1f444d61cc83efded2949b80
+expected flow build: d3df3ec7cf371e836b6c635db9b295d8ccae20574c9b15aa76b7815f27ed414b
