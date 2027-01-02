@@ -195,6 +195,11 @@ func (l *Listener) handshake(ctx context.Context, raw net.Conn) (*Conn, error) {
 
 	if err != nil {
 		_ = tc.Close()
+		if !timedOut {
+			// CMC's Accept hides the type of its error; the TLS connection keeps its handshake's. Not after
+			// the deadline, which may end CMC before TLS starts: this would start it.
+			err = endedCause{err, tc.Handshake()}
+		}
 		return nil, classify(err, rec, timedOut, ctx)
 	}
 	if timedOut || c != net.Conn(tc) {

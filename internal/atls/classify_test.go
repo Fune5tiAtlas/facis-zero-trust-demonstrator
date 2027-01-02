@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	ar "github.com/Fraunhofer-AISEC/cmc/attestationreport"
@@ -267,5 +270,25 @@ func TestNoBareCMCError(t *testing.T) {
 	var c cmcish
 	if errors.As(err, &c) {
 		t.Fatal("CMC error type leaked through the wrapper error")
+	}
+}
+
+// A connection that ended during the TLS handshake is known by its type, never by text: the peer's version is
+// the last word of its message.
+func TestPlainTLSKeepsTheTransportError(t *testing.T) {
+	for _, end := range []error{io.EOF, io.ErrUnexpectedEOF, syscall.ECONNRESET, syscall.EPIPE, syscall.ETIMEDOUT} {
+		if got := fromText(fmt.Errorf("TLS handshake failed: %w", end)); got.Kind != ErrPlainTLS || !errors.Is(got, end) {
+			t.Errorf("%v: %v", end, got)
+		}
+	}
+	for _, err := range []error{
+		errors.New("API version mismatch. Expected AtlsHandshakeRequest version 1, got EOF"),
+		errors.New("TLS handshake failed: tls: first record does not look like a TLS handshake"),
+	} {
+		got := fromText(err)
+		var errno syscall.Errno
+		if got.Kind != ErrPlainTLS || errors.Is(got, io.EOF) || errors.As(got, &errno) {
+			t.Errorf("%v: %v", err, got)
+		}
 	}
 }

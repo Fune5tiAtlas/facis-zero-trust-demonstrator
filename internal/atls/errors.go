@@ -2,8 +2,10 @@ package atls
 
 import (
 	"errors"
+	"io"
 	"net"
 	"strings"
+	"syscall"
 )
 
 // Sentinels. Every refused channel returns an *Error whose Kind is exactly one of the refusal
@@ -74,7 +76,8 @@ type Error struct {
 	Reason string
 	// Err is the underlying cause, if any. Causes from the attestation library are reduced to
 	// their text; a PeerVerifier error, context errors and the transport error of a lost
-	// channel are kept as they are.
+	// channel are kept as they are. An ErrPlainTLS whose connection ended or failed during the TLS
+	// handshake also matches that io or syscall error: the peer may never have said what it speaks.
 	Err error
 	// Peer is the transport address of the peer's end of the connection the error is about. It
 	// is set on every refusal Accept returns and on a lost channel, and on a refusal Dial returns
@@ -132,4 +135,27 @@ func textCause(err error) error {
 		return nil
 	}
 	return errors.New(err.Error())
+}
+
+// endedCause is the text of a library error with the transport error under it.
+type endedCause struct {
+	error
+	transport error
+}
+
+func (e endedCause) Unwrap() error { return e.transport }
+
+// transportCause is textCause, and keeps the end or the failure of the connection when err carries one. It goes by
+// type: the text may hold words of the peer.
+func transportCause(err error) error {
+	var errno syscall.Errno
+	switch {
+	case errors.As(err, &errno):
+		return endedCause{textCause(err), errno}
+	case errors.Is(err, io.EOF):
+		return endedCause{textCause(err), io.EOF}
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return endedCause{textCause(err), io.ErrUnexpectedEOF}
+	}
+	return textCause(err)
 }

@@ -186,7 +186,11 @@ func fromTextWith(err error, hadResult bool) *Error {
 			if r.completeStage && hadResult {
 				return refuse(ErrNotAttested, "the peer left before confirming the attestation", textCause(err))
 			}
-			return refuse(r.kind, r.reason, textCause(err))
+			cause := textCause(err)
+			if r.kind == ErrPlainTLS {
+				cause = transportCause(err)
+			}
+			return refuse(r.kind, r.reason, cause)
 		}
 	}
 	if peerSaid {

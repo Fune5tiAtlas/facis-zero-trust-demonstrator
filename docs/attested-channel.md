@@ -628,7 +628,8 @@ reports errors as plain text. Every text pattern the classifier relies on is pin
 against the CMC v0.9.15 source. An upgrade that rewords an error therefore fails the build instead
 of silently changing a refusal. Text that CMC relays from the peer never counts as a local
 attester, TLS or timeout failure. No CMC error type leaves the wrapper; CMC causes are reduced to
-their text.
+their text, except that an `ErrPlainTLS` whose connection ended or failed during the TLS handshake also matches
+that `io` or `syscall` error: such a peer may never have said what it speaks.
 
 ## Lifetime
 
