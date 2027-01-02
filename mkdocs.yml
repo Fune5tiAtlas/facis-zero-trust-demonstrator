@@ -40,6 +40,7 @@ nav:
   - Guard policy hook: policy-hook.md
   - TSA policy evaluation: tsa-policy.md
   - Verification service: verification-service.md
+  - Status-list service: status-list.md
   - API documentation: api-docs.md
   - Interface contracts: contracts/index.md
   - Attested channel control: attested-channel.md

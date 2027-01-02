@@ -5,7 +5,7 @@ demonstrator issuer's Token Status Lists on zone A, in the management plane (`zt
 of that issuer names one list and one index in its `status` claim; the verification service reads the
 list there (`internal/statuslist`, cache at most 60 s) and refuses a credential whose entry is not 0.
 The scenario-hook runner sets the entry when an operator revokes the seeded credential, and clears it on
-reset ([Scenario-hook runner](scenario-hooks.md)).
+reset (the scenario-hook runner).
 
 Status (1 January 2027): built, and proven on kind against a real OpenBao with the Kubernetes-auth login
 (`scripts/verify-openbao-kubernetes-auth/verify.sh`); not installed on any zone.
