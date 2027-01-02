@@ -329,7 +329,7 @@ paths:
       summary: Present a named route's credential for a probe
       operationId: present
       description: >-
-        For the callers of /internal/acquire: the route's credential presented to the verification
+        For its own list of callers: the route's credential presented to the verification
         service for the caller's challenge. Nothing is acquired, activated or retired. The outcome
         names the client scenario-hooks-probe, which no Connector registers, so it buys no token.
       requestBody:
@@ -353,7 +353,7 @@ paths:
                   outcome:
                     type: string
         '403':
-          description: TOK-CALLER-DENIED - the caller is not on the acquisition's allow-list.
+          description: TOK-CALLER-DENIED - the caller is not on the presentation's allow-list.
           content:
             application/json:
               schema:

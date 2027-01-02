@@ -242,7 +242,10 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
                     seq:value.seq,correlation_id:value.correlation_id},entry.lastProgress);
                   if (entry.history) remember(entry,value);
                   entry.recent.push({...value,received:entry.lastProgress});
-                  if (entry.recent.length > RECENT) entry.recent.shift();
+                  if (entry.recent.length > RECENT) {
+                    // What is dropped counts as missed from its own time on, so a run that began before it is not passed.
+                    entry.missedAt = Math.max(entry.missedAt || 0,entry.recent.shift().received + 1);
+                  }
                 }
               }
               id = data = undefined;
@@ -298,8 +301,8 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
       return [...runs.values()].flatMap(entry => entry.recent).filter(e => e.source === source && e.kind === kind &&
         e.received >= from && timestamp(e.ts) >= from && timestamp(e.ts) <= now() + CLOCK_SKEW_MS);
     },
-    // Whether events of a source may have been lost after a time: its stream was not read, or was
-    // reopened further on than where it stopped.
+    // Whether events of a source may have been lost after a time: its stream was not read, was
+    // reopened further on than where it stopped, or had more events since than are kept.
     missed(source, from) {
       const entry = [...runs.values()].find(e => e.run.startsWith(source.replace(/-[ab]$/,'-')));
       return !entry?.connected || entry.missedAt > from;

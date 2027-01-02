@@ -32,7 +32,8 @@ func TestPresentAnswersTheSignedOutcomeForTheProbeClientOnly(t *testing.T) {
 	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
 	source, stub, log := &stubOutcomes{}, &stubAcquirer{}, &testsupport.Buffer{}
 	s := &Server{
-		cfg: Config{AcquireCallers: []string{hooksPrincipal}, RetireCallers: []string{"spiffe://zone-a.test/ns/ztd-data/sa/other"},
+		cfg: Config{PresentCallers: []string{hooksPrincipal}, AcquireCallers: []string{"spiffe://zone-a.test/ns/ztd-data/sa/acquirer"},
+			RetireCallers: []string{"spiffe://zone-a.test/ns/ztd-data/sa/other"},
 			Acquisition: &acquire.Loaded{Routes: map[string]acquire.Route{
 				"reader": {Name: "reader", ClientID: "store-route-reader", Audience: "aud", Outcomes: source}, "bare": {Name: "bare"},
 				"fixture": {Name: "fixture", Outcomes: if03fixture.Fixture{}}}}},
@@ -60,6 +61,7 @@ func TestPresentAnswersTheSignedOutcomeForTheProbeClientOnly(t *testing.T) {
 	}{
 		{"no caller", "", body, http.StatusForbidden, "TOK-CALLER-DENIED"},
 		{"a retire caller", "spiffe://zone-a.test/ns/ztd-data/sa/other", body, http.StatusForbidden, "TOK-CALLER-DENIED"},
+		{"an acquire caller", "spiffe://zone-a.test/ns/ztd-data/sa/acquirer", body, http.StatusForbidden, "TOK-CALLER-DENIED"},
 		{"an unknown route", hooksPrincipal, strings.Replace(body, "reader", "nope", 1), http.StatusNotFound, "TOK-ROUTE-UNKNOWN"},
 		{"a route that presents nothing", hooksPrincipal, strings.Replace(body, "reader", "bare", 1), http.StatusNotFound, "TOK-ROUTE-UNKNOWN"},
 		{"a route whose outcomes a fixture signs", hooksPrincipal, strings.Replace(body, "reader", "fixture", 1), http.StatusNotFound, "TOK-ROUTE-UNKNOWN"},
