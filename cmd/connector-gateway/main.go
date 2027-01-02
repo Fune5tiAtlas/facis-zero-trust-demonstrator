@@ -200,6 +200,17 @@ func run(ctx context.Context, args []string, out io.Writer, stop func()) error {
 	return err
 }
 
+// refusalCodes are the registered codes of the channel's own security refusals. What is not here is a failure
+// that says nothing about the peer: a timeout, a lost connection, an attester or a target that does not answer.
+var refusalCodes = map[string]string{
+	atls.ErrPlainTLS.Error():           "CHAN-DOWNGRADE",
+	atls.ErrEvidenceExpired.Error():    "CHAN-EVIDENCE-STALE",
+	atls.ErrIdentityMismatch.Error():   "CHAN-IDENTITY-REJECTED",
+	atls.ErrNotAttested.Error():        "CHAN-NOT-ATTESTED",
+	atls.ErrBindingMismatch.Error():    "CHAN-BINDING-MISMATCH",
+	atls.ErrAttestModeMismatch.Error(): "CHAN-MODE-MISMATCH",
+}
+
 // channelState writes e, a decision about a channel, as the feed's channel_state. The binding goes out as
 // its SHA-256: enough to match the two ends' records of one channel, without the value itself. A refusal
 // without a registered code is "lost", with the channel's own words.
@@ -217,17 +228,17 @@ func channelState(feed *appevents.Sink, e connectorgateway.Event) error {
 	case e.Reason == "channel_expired":
 		return feed.Channel("closed", "", e.Reason)
 	}
-	code := e.Code
-	switch e.Reason {
-	case atls.ErrPlainTLS.Error():
-		code = "CHAN-DOWNGRADE"
-	case atls.ErrEvidenceExpired.Error():
-		code = "CHAN-EVIDENCE-STALE"
+	if e.Code != "" { // the TRAIN check's: its detail stays in the decision log
+		return feed.Channel("refused", e.Code, e.Reason)
 	}
-	if code == "" {
-		return feed.Channel("lost", "", e.Reason)
+	detail := e.Reason
+	if e.Detail != "" {
+		detail += ": " + e.Detail
 	}
-	return feed.Channel("refused", code, e.Reason)
+	if code := refusalCodes[e.Reason]; code != "" {
+		return feed.Channel("refused", code, detail)
+	}
+	return feed.Channel("lost", "", detail)
 }
 
 // load reads the configuration file; unknown fields are refused.

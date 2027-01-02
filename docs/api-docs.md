@@ -397,7 +397,8 @@ is frozen and how the interface may change. Also fixed:
   `channel_state` events.
 - **Rules:** the evidence is bound to one TLS session, so a channel has a maximum lifetime and is
   replaced by a freshly attested one rather than refreshed. The gateway port speaks only the
-  attested protocol; a plain TLS or plaintext client is refused (`CHAN-DOWNGRADE`).
+  attested protocol; a plain TLS or plaintext client is refused (`CHAN-DOWNGRADE`). The other refusals
+  of the channel itself are in [the security feed](atls-gateway.md)'s table.
 - **TRAIN behind the verifier:** after the peer's evidence verifies, the channel's peer verifier
   asks TRAIN for the peer's expected measurement and compares
   ([TRAIN resolution at the handshake](train-resolve.md)); its refusals are the `CHAN-*` codes

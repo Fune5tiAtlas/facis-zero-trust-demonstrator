@@ -14,6 +14,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls"
@@ -64,7 +65,7 @@ type Event struct {
 	// Code is the registered reason code of a refusal that has one (the CHAN-* family of the TRAIN
 	// check); the Reason stays the channel's sentinel.
 	Code string `json:"code,omitempty"`
-	// Detail is the cause of such a refusal in words: the verifier's reason, then its cause.
+	// Detail is the cause of a refusal in words: the channel's own, or the verifier's reason, then its cause.
 	Detail string `json:"detail,omitempty"`
 	// Train is the TRAIN check that accepted the peer of an established channel, when configured; on
 	// a start, the check of the gateway's own measurement under Identity.
@@ -181,7 +182,10 @@ func refusal(record Record, c Config, err error) {
 	ev := Event{Role: c.Role, Decision: "refused", Reason: "upstream_unavailable"}
 	var e *atls.Error
 	if errors.As(err, &e) {
-		ev.Reason = e.Kind.Error()
+		ev.Reason, ev.Detail = e.Kind.Error(), e.Reason
+		if e.Kind == atls.ErrPlainTLS && connectionLost(err) {
+			ev.Reason = "connection_lost"
+		}
 		var t *trainresolve.Error
 		if errors.Is(err, atls.ErrPeerRejected) && errors.As(err, &t) {
 			ev.Peer, ev.Code, ev.Detail = c.PeerIdentity, t.Code, t.Reason
@@ -191,6 +195,13 @@ func refusal(record Record, c Config, err error) {
 		}
 	}
 	record(ev)
+}
+
+// connectionLost reports whether the peer's connection ended or failed before it showed what it speaks: a port
+// probe, a reset or a network failure, and no evidence of a peer that refuses attestation.
+func connectionLost(err error) bool {
+	var errno syscall.Errno
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &errno)
 }
 
 func forward(ctx context.Context, cfg Config, att atls.Config, incoming net.Conn, record Record, train *trainAdapter) {
@@ -218,12 +229,22 @@ func forward(ctx context.Context, cfg Config, att atls.Config, incoming net.Conn
 	defer stopOutgoing()
 	// Recorded before the expiry is armed, so the record never shows a channel opening after it closed.
 	record(Event{Role: cfg.Role, Decision: "established", Reason: "mutual_attestation", Peer: protected.Peer().Identity, Binding: hex.EncodeToString(protected.Binding()), TLSVersion: protected.ConnectionState().Version, Train: train.take(protected.Peer())})
+	// A recorder that fails stops the role: an unrecorded channel carries nothing.
+	if ctx.Err() != nil {
+		return
+	}
 	// Bound pooled HTTP/2 streams as well as fresh connections by the verdict lifetime.
-	expiry := time.AfterFunc(time.Until(protected.Peer().ValidUntil), func() {
+	expire := func() {
 		record(Event{Role: cfg.Role, Decision: "refused", Reason: "channel_expired"})
 		_ = incoming.Close()
 		_ = outgoing.Close()
-	})
+	}
+	left := time.Until(protected.Peer().ValidUntil)
+	if left <= 0 { // recording took longer than the channel may live
+		expire()
+		return
+	}
+	expiry := time.AfterFunc(left, expire)
 	defer expiry.Stop()
 	done := make(chan struct{})
 	go func() { relay(outgoing, incoming); close(done) }()

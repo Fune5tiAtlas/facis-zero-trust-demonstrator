@@ -490,3 +490,145 @@ func TestChannelExpires(t *testing.T) {
 		t.Fatalf("expired channel stayed usable: %v", err)
 	}
 }
+
+// A recorder that cannot record "established" stops the role: nothing may pass on that channel.
+func TestUnrecordedChannelCarriesNothing(t *testing.T) {
+	a, b := configs(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	received := make(chan int, 64)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			n, _ := io.Copy(io.Discard, c)
+			_ = c.Close()
+			received <- int(n)
+		}
+	}()
+	for range 15 {
+		ctx, stop := context.WithCancel(t.Context())
+		in, err := Start(ctx, Config{Role: "ingress", Listen: "127.0.0.1:0", Target: ln.Addr().String()}, b, func(e Event) {
+			if e.Decision == "established" {
+				time.Sleep(20 * time.Millisecond) // the peer's first bytes are waiting by now
+				stop()
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := atls.Dial(t.Context(), in.Addr().String(), a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(c, "must not arrive")
+		<-ctx.Done()
+		_ = in.Close()
+		_ = c.Close()
+		stop()
+		select {
+		case n := <-received:
+			if n != 0 {
+				t.Fatalf("%d bytes reached the target on a channel that was not recorded", n)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the target's connection was not closed")
+		}
+	}
+}
+
+// However long the record of the opening takes, the expiry is recorded after it, and a channel that expired
+// meanwhile carries nothing.
+func TestExpiryIsRecordedAfterTheOpening(t *testing.T) {
+	a, b := configs(t)
+	b.ChannelLifetime = time.Second
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	received := make(chan int64, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		n, _ := io.Copy(io.Discard, c)
+		_ = c.Close()
+		received <- n
+	}()
+	ev := &events{}
+	in, err := Start(t.Context(), Config{Role: "ingress", Listen: "127.0.0.1:0", Target: ln.Addr().String()}, b, func(e Event) {
+		if e.Decision == "established" {
+			time.Sleep(1500 * time.Millisecond)
+		}
+		ev.record(e)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = in.Close() }()
+	c, err := atls.Dial(t.Context(), in.Addr().String(), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_, _ = io.WriteString(c, "must not arrive")
+	ev.wait(t, "ingress", "refused")
+	if got := ev.snapshot(); len(got) != 2 || got[0].Decision != "established" || got[1].Reason != "channel_expired" {
+		t.Fatalf("the opening comes first, then the expiry: %+v", got)
+	}
+	select {
+	case n := <-received:
+		if n != 0 {
+			t.Fatalf("%d bytes passed on an expired channel", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the target's connection was not closed")
+	}
+}
+
+// The egress tells a peer that hangs up from one that answers without attested TLS.
+func TestEgressTellsALostPeerFromADowngrade(t *testing.T) {
+	a, _ := configs(t)
+	for reason, answer := range map[string]func(*net.TCPConn){
+		"connection_lost": func(c *net.TCPConn) { _ = c.SetLinger(0) },
+		atls.ErrPlainTLS.Error(): func(c *net.TCPConn) {
+			_, _ = io.WriteString(c, "HTTP/1.1 400 Bad Request\r\n\r\n")
+			_, _ = io.Copy(io.Discard, c)
+		},
+	} {
+		t.Run(reason, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ln.Close() }()
+			go func() {
+				if c, err := ln.Accept(); err == nil {
+					answer(c.(*net.TCPConn))
+					_ = c.Close()
+				}
+			}()
+			ev := &events{}
+			eg, err := Start(t.Context(), Config{Role: "egress", Listen: "127.0.0.1:0", Target: ln.Addr().String()}, a, ev.record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = eg.Close() }()
+			c, err := net.DialTimeout("tcp", eg.Addr().String(), time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = c.Close() }()
+			if e := ev.wait(t, "egress", "refused"); e.Reason != reason {
+				t.Fatalf("want %s: %+v", reason, e)
+			}
+		})
+	}
+}

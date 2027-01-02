@@ -236,8 +236,8 @@ func TestRefusalCarriesTheTrainCode(t *testing.T) {
 	if got[1].Code != trainresolve.CodeTrustUnreachable || got[1].Detail != "asking the resolver: dial tcp: connection refused" {
 		t.Fatalf("the cause's own cause follows the reason: %+v", got[1])
 	}
-	if got[2].Reason != atls.ErrPlainTLS.Error() || got[2].Code != "" || got[2].Detail != "" || got[2].Peer != "" {
-		t.Fatalf("a refusal of the channel itself is recorded as before: %+v", got[2])
+	if got[2].Reason != atls.ErrPlainTLS.Error() || got[2].Code != "" || got[2].Detail != "no attestation" || got[2].Peer != "" {
+		t.Fatalf("a refusal of the channel itself carries the channel's own reason, no code and no peer: %+v", got[2])
 	}
 	if got[3].Reason != "upstream_unavailable" || got[3].Code != "" {
 		t.Fatalf("an upstream failure is recorded as before: %+v", got[3])

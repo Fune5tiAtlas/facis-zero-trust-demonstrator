@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/appevents"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/appfeedtest"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls/atlstest"
@@ -776,5 +777,168 @@ func TestRunStopsWhenADecisionCannotBeRecorded(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the run did not stop when its first decision could not be recorded")
+	}
+}
+
+// Every decision about a channel has its state and code in the feed, all of them registered.
+func TestChannelStates(t *testing.T) {
+	refused := func(reason, code string) connectorgateway.Event {
+		return connectorgateway.Event{Decision: "refused", Reason: reason, Code: code}
+	}
+	cases := []struct {
+		event       connectorgateway.Event
+		state, code string
+	}{
+		{connectorgateway.Event{Decision: "established", Binding: "00ff", Peer: "spiffe://zone-a/gateway"}, "attested", ""},
+		{refused("channel_expired", ""), "closed", ""},
+		{refused(atls.ErrPeerRejected.Error(), "CHAN-MEASUREMENT-MISMATCH"), "refused", "CHAN-MEASUREMENT-MISMATCH"},
+		{refused(atls.ErrPlainTLS.Error(), ""), "refused", "CHAN-DOWNGRADE"},
+		{refused(atls.ErrEvidenceExpired.Error(), ""), "refused", "CHAN-EVIDENCE-STALE"},
+		{refused(atls.ErrIdentityMismatch.Error(), ""), "refused", "CHAN-IDENTITY-REJECTED"},
+		{refused(atls.ErrNotAttested.Error(), ""), "refused", "CHAN-NOT-ATTESTED"},
+		{refused(atls.ErrBindingMismatch.Error(), ""), "refused", "CHAN-BINDING-MISMATCH"},
+		{refused(atls.ErrAttestModeMismatch.Error(), ""), "refused", "CHAN-MODE-MISMATCH"},
+		{refused("connection_lost", ""), "lost", ""},
+		{refused("upstream_unavailable", ""), "lost", ""},
+		{refused(atls.ErrPeerAborted.Error(), ""), "lost", ""},
+		{refused(atls.ErrHandshakeTimeout.Error(), ""), "lost", ""},
+		{refused(atls.ErrAttesterUnavailable.Error(), ""), "lost", ""},
+	}
+	out := &safeBuffer{}
+	sink, err := appevents.New(out, "gateway-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		if err := channelState(sink, c.event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := out.feed(t, "gateway-a")
+	if len(got) != len(cases) {
+		t.Fatalf("%d decisions, %d events", len(cases), len(got))
+	}
+	registry, err := os.ReadFile("../../docs/contracts/reason-codes.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range cases {
+		p := got[i].Payload
+		if p.State != c.state || p.ReasonCode != c.code {
+			t.Errorf("%s %s: %s %q, want %s %q", c.event.Decision, c.event.Reason, p.State, p.ReasonCode, c.state, c.code)
+		}
+		if c.code != "" && !strings.Contains(string(registry), `"`+c.code+`"`) {
+			t.Errorf("%s is not registered", c.code)
+		}
+	}
+}
+
+// What a listener meets on a network: a client without a certificate of the zones is a refusal with its
+// code, a connection that only opens and ends is not.
+func TestRunTellsRefusalsFromLostConnections(t *testing.T) {
+	pki, other := atlstest.NewPKI(t), atlstest.NewPKI(t)
+	a, b := atlstest.NewZone(t, pki, "a"), atlstest.NewZone(t, pki, "b")
+	m := materialOf(t, t.TempDir(), b, a)
+	tcp := func(use func(*net.TCPConn)) func(string) error {
+		return func(addr string) error {
+			c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+			if err != nil {
+				return err
+			}
+			use(c.(*net.TCPConn))
+			return c.Close()
+		}
+	}
+	client := func(certs ...tls.Certificate) func(string) error {
+		return func(addr string) error {
+			// The listener verifies the client; in TLS 1.3 its refusal arrives with the first read.
+			c, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true, Certificates: certs})
+			if err != nil {
+				return err
+			}
+			_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+			_, _ = io.ReadAll(c)
+			return c.Close()
+		}
+	}
+	cases := map[string]struct {
+		connect     func(string) error
+		state, code string
+		reason      string
+	}{
+		"opens and closes": {tcp(func(*net.TCPConn) {}), "lost", "", "connection_lost"},
+		"is reset":         {tcp(func(c *net.TCPConn) { _ = c.SetLinger(0) }), "lost", "", "connection_lost"},
+		"plaintext": {tcp(func(c *net.TCPConn) {
+			_, _ = io.WriteString(c, "GET / HTTP/1.1\r\nHost: bypass\r\n\r\n")
+			_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+			_, _ = io.ReadAll(c)
+		}), "refused", "CHAN-DOWNGRADE", atls.ErrPlainTLS.Error()},
+		"no certificate":           {client(), "refused", "CHAN-IDENTITY-REJECTED", atls.ErrIdentityMismatch.Error()},
+		"another CA's certificate": {client(atlstest.NewZone(t, other, "a").Cert), "refused", "CHAN-IDENTITY-REJECTED", atls.ErrIdentityMismatch.Error()},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			listen, health := freeAddr(t), freeAddr(t)
+			cfg := configFile(t, t.TempDir(), "ingress", map[string]any{
+				"role": "ingress", "listen": listen, "target": "127.0.0.1:1", "health": health, "feedSource": "gateway-b",
+				"certificate": m.cert, "key": m.key, "ca": m.ca, "cmcd": m.cmcd, "peerIdentity": a.Identity,
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			out := &safeBuffer{}
+			done := make(chan error, 1)
+			go func() { done <- run(ctx, []string{"--config", cfg}, out, cancel) }()
+			waitListening(t, health) // the attested listener would record the probe itself
+			if err := c.connect(listen); err != nil {
+				t.Fatal(err)
+			}
+			var got []hook.Event
+			for deadline := time.Now().Add(10 * time.Second); len(got) == 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				got = out.feed(t, "gateway-b")
+			}
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Payload.State != c.state || got[0].Payload.ReasonCode != c.code ||
+				!strings.HasPrefix(got[0].Payload.Detail, c.reason+": ") {
+				t.Fatalf("want one %s %q, got %+v; decisions %+v", c.state, c.code, got, out.events(t))
+			}
+		})
+	}
+}
+
+// feedlessWriter takes the decisions and fails the feed's events.
+type feedlessWriter struct{ safeBuffer }
+
+func (w *feedlessWriter) Write(p []byte) (int, error) {
+	if bytes.HasPrefix(p, []byte(`{"version":2,`)) {
+		return 0, errors.New("feed gone")
+	}
+	return w.safeBuffer.Write(p)
+}
+
+// An event the feed cannot take stops the role, as an unrecorded decision does.
+func TestRunStopsWhenTheFeedCannotBeWritten(t *testing.T) {
+	pki := atlstest.NewPKI(t)
+	a, b := atlstest.NewZone(t, pki, "a"), atlstest.NewZone(t, pki, "b")
+	dir := t.TempDir()
+	m := materialOf(t, dir, b, a)
+	listen := freeAddr(t)
+	cfg := configFile(t, dir, "ingress", map[string]any{
+		"role": "ingress", "listen": listen, "target": "127.0.0.1:1", "feedSource": "gateway-b",
+		"certificate": m.cert, "key": m.key, "ca": m.ca, "cmcd": m.cmcd, "peerIdentity": a.Identity,
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, []string{"--config", cfg}, &feedlessWriter{}, cancel) }()
+	waitListening(t, listen) // the bare connection is the decision
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "feed gone") || exitCode(err) != 1 {
+			t.Fatalf("the run must end with the feed's error, exit 1: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run did not stop when the feed could not be written")
 	}
 }

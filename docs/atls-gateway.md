@@ -35,7 +35,9 @@ credentials:
 | `refused` | `own_measurement_refused`, with the `CHAN-*` code | TRAIN does not hold the gateway's own measurement (the evidence's component `atls-gateway`, no other) under the identity of its certificate, the evidence holds none of that name, or TRAIN gives no answer; the process exits (4) and serves nothing ([TRAIN publication](train-publish.md#the-gateway-asks-for-itself)) |
 | `established` | `mutual_attestation` | a channel opened: `peer` (the identity expected and found), `binding` (RFC 9266, the same at both ends), `tlsVersion` (772, TLS 1.3); with the TRAIN check, `train` (`entryUUID`, `trustList`, `expectedCount`, `fromCache`: the entry that vouched for the peer and whether the resolution came from the cache) |
 | `refused` | `atls: peer rejected by verifier` | the TRAIN check refused the attested peer, after the channel's own verdict: `code` (`CHAN-MEASUREMENT-MISMATCH`, `CHAN-MEASUREMENT-UNPUBLISHED`, `CHAN-ZONE-UNKNOWN`, `CHAN-TRUST-UNREACHABLE`), `detail` (the cause in words), `peer` (the identity the certificate matched) |
-| `refused` | the refusal's sentinel (`atls: peer does not speak attested TLS 1.3`, `atls: handshake timed out`, `atls: local attester unavailable`, `atls: peer certificate identity rejected`, …), `upstream_unavailable`, `channel_expired` | a handshake or stream was refused or ended by the gateway |
+| `refused` | the refusal's sentinel (`atls: peer does not speak attested TLS 1.3`, `atls: handshake timed out`, `atls: local attester unavailable`, `atls: peer certificate identity rejected`, …), `connection_lost` (the connection ended before the peer showed what it speaks), `upstream_unavailable`, `channel_expired` | a handshake or stream was refused or ended by the gateway |
+
+A refused handshake also carries `detail`, the channel's own words for the cause.
 
 The record is the proof's input: the two zones' records of one channel must carry the same binding.
 
@@ -47,13 +49,17 @@ approves `<feedSource>@<namespace>` for the zone (`deployment/helm/feed-bridge`,
 |---|---|---|---|
 | `established` | `attested` | none | `binding_sha256=` the SHA-256 of the binding, `peer=` the peer's identity |
 | `refused` with a `CHAN-*` code | `refused` | that code | the reason |
-| `atls: peer does not speak attested TLS 1.3` | `refused` | `CHAN-DOWNGRADE` | the reason |
-| `atls: peer evidence expired` | `refused` | `CHAN-EVIDENCE-STALE` | the reason |
+| `atls: peer does not speak attested TLS 1.3` | `refused` | `CHAN-DOWNGRADE` | the reason and its detail |
+| `atls: peer evidence expired` | `refused` | `CHAN-EVIDENCE-STALE` | the reason and its detail |
+| `atls: peer certificate identity rejected` | `refused` | `CHAN-IDENTITY-REJECTED` | the reason and its detail |
+| `atls: peer not attested` | `refused` | `CHAN-NOT-ATTESTED` | the reason and its detail. A peer that left before it confirmed the attestation is here too; the detail says so |
+| `atls: attestation report not bound to this TLS session` | `refused` | `CHAN-BINDING-MISMATCH` | the reason and its detail |
+| `atls: attestation mode mismatch` | `refused` | `CHAN-MODE-MISMATCH` | the reason and its detail |
 | `channel_expired` | `closed` | none | the reason |
-| any other refusal, for which no code is registered | `lost` | none | the reason |
+| any other failure: `connection_lost`, a timeout, an attester or a target that does not answer | `lost` | none | the reason and its detail |
 
 The startup check's decisions are about the gateway itself and are not in the feed. An event names no
-request: the gateway relays a stream it does not read.
+request: the gateway relays a stream it does not read. A channel whose stream ends normally writes no event.
 
 **Startup check (fail closed).** With the `attestation` block, the role first does what
 [Attestation evidence provisioning](attestation-provisioning.md) calls step 5: it obtains a fresh

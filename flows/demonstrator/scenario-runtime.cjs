@@ -44,7 +44,7 @@ function look(source, row, from, good, bad) {
     requestId:seen.run_id + '/' + seen.seq,detail:caller ? caller + ' ' + resource : detail});
 }
 const lookChannel = (source,rows,from) => look(source,rows[4],from,'attested',
-  // `lost` is a channel that failed without a registered code; one that ends normally is `closed`.
+  // `lost` is a channel that failed without a registered code; `closed` is one that expired.
   e => ['refused','lost'].includes(e.payload.state));
 const lookDecision = (source,rows,from) => look(source,rows[5],from,'allowed',
   // A denial before the caller is known (the guard writes not_evaluated) may be this run's.
