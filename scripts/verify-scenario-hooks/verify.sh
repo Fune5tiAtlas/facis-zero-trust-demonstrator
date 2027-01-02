@@ -8,7 +8,7 @@
 # new releases are installed from the values `scripts/install-zone/install.sh render` writes for a kind
 # copy of zone A's file, with this run's images, Secrets and trust domain over them.
 #
-#   scripts/verify-scenario-hooks/verify.sh [--zone a|b] [--out DIR]   default zone a, .dev/scenario-hooks (git-ignored)
+#   scripts/verify-scenario-hooks/verify.sh [--zone a|b] [--out DIR]   default zone a, a new .dev/scenario-hooks-<time> (git-ignored)
 #
 # --zone b lays the same services out like zone B: trust domain zone-b.trust.facis.cloud, the token
 # circuit and the runner in ztd-m3-b, the credential bound to a transit key that never leaves OpenBao,
@@ -49,21 +49,18 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$zone" in
-  a) out=${out:-.dev/scenario-hooks} ;;
-  b) out=${out:-.dev/scenario-hooks-zone-b} ;;
+  a) out=${out:-.dev/scenario-hooks-$(date +%Y%m%dT%H%M%S)} ;;
+  b) out=${out:-.dev/scenario-hooks-zone-b-$(date +%Y%m%dT%H%M%S)} ;;
   *) echo "--zone must be a or b" >&2; exit 2 ;;
 esac
 for tool in docker go helm kind kubectl curl jq openssl python3; do
   command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 2; }
 done
 [ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "bash 4 or later is required" >&2; exit 2; }
-# Only the script's own default folder is emptied; a folder given with --out must be new or empty.
-case "$out" in .dev/scenario-hooks|.dev/scenario-hooks-zone-b) ;;
-  *) [ -z "$(ls -A "$out" 2>/dev/null)" ] || { echo "$out is not empty" >&2; exit 2; } ;;
-esac
+# Nothing is ever deleted: the folder must be new or empty.
+[ -z "$(ls -A "$out" 2>/dev/null)" ] || { echo "$out is not empty" >&2; exit 2; }
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
-rm -rf "${out:?}"/*
 # The tree the images are built from, without this run's own output folder (it may sit in the repository).
 own_out=()
 case "$out" in "$root"/*) own_out=(":(exclude)$out") ;; esac
