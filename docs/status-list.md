@@ -47,9 +47,11 @@ names and what the verification service's `statusPrefixes` admits.
 - `status-list init --list NAME --size N` creates a list's state, every entry 0, with a create-only write;
   it refuses an existing list. The chart's hook runs it on the first install with `--keep-existing`,
   before the server, which cannot become ready without the key: an existing list of the same size is kept
-  (its entries are the scenario's state), one of another size fails the hook. An upgrade creates no list, so that
-  a list whose state was lost answers 503 instead of coming back with its revoked credentials valid;
-  `createLists: true` allows it for one upgrade (a new list, or a first install that failed). The hook also creates the
+  (its entries are the scenario's state), one of another size fails the hook. An upgrade creates no list: one without
+  state fails the hook (`--no-create`), and the server keeps answering 503, instead of coming back with its
+  revoked credentials valid. `createLists: {revision: N, names: [...]}` allows it for the named lists in the
+  one upgrade that becomes revision N (a new list, or a first install that failed). A fresh install always
+  creates a list that has no state. The hook also creates the
   signing key if missing (where its OpenBao policy allows it: the zones' do not, and create the key with the
   roles) and prints the issuer key to its log. The Job runs as its own account,
   `<serviceAccount.name>-init`; that account, its network policy and its rule to OpenBao are hooks one

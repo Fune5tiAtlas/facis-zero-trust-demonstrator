@@ -95,8 +95,8 @@ http://{{ include "status-list.name" . }}.{{ .Release.Namespace }}.svc.cluster.l
 {{- if not (regexMatch "^[a-z0-9-]{1,63}$" (.name | toString)) -}}{{ fail "lists[].name must match [a-z0-9-]{1,63}" }}{{- end -}}
 {{- if not (and (regexMatch "^[0-9]+$" (.size | toString)) (ge (int .size) 1) (le (int .size) 65536) (eq (mod (int .size) 8) 0)) -}}{{ fail "lists[].size must be a multiple of 8, 8..65536" }}{{- end -}}
 {{- end -}}
-{{- if not (kindIs "bool" (.Values.createLists | default false)) -}}
-{{- fail "createLists must be true or false" -}}
+{{- if not (kindIs "map" (.Values.createLists | default dict)) -}}
+{{- fail "createLists must be {revision, names}" -}}
 {{- end -}}
 {{- if not .Values.writers -}}
 {{- fail "writers must name the scenario-hook runner's SPIFFE ID; nobody else sets entries" -}}

@@ -341,14 +341,20 @@ upgrade_list() { helm upgrade ztd-status-list deployment/helm/status-list -n "$n
 put=$(set_entry 7 1); up=$(upgrade_list); got=$(list GET /lists/participant.jwt); bit=$(entry 7 2>/dev/null || echo none)
 if [ "$put $up $got $bit" = "200 ok 200 1" ]; then pass "an upgrade keeps a revoked entry (entry 7 = 1)"; else fail "the upgrade of a whole list: PUT $put, upgrade $up, GET $got, entry $bit: $(tail -2 "$work/helm.log" | tr '\n' ';')"; fi
 # The loss: a role of this test's own may delete the state, and nothing else.
-curl -sS -X POST --data-binary @- http://127.0.0.1:18200/v1/auth/kubernetes/login \
-  < <(jq -n --arg jwt "$(kubectl -n "$app_ns" create token kubeauth-other --audience openbao --duration 10m)" '{role: "kubeauth-loss", jwt: $jwt}') \
-  | jq -r '"X-Vault-Token: " + (.auth.client_token // "")' > "$jwts/loss-header"
-lost=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -H "@$jwts/loss-header" http://127.0.0.1:18200/v1/secret/metadata/status-list/participant)
+lose_list() {
+  curl -sS -X POST --data-binary @- http://127.0.0.1:18200/v1/auth/kubernetes/login \
+    < <(jq -n --arg jwt "$(kubectl -n "$app_ns" create token kubeauth-other --audience openbao --duration 10m)" '{role: "kubeauth-loss", jwt: $jwt}') \
+    | jq -r '"X-Vault-Token: " + (.auth.client_token // "")' > "$jwts/loss-header"
+  lost=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -H "@$jwts/loss-header" http://127.0.0.1:18200/v1/secret/metadata/status-list/participant)
+}
+lose_list
 up=$(upgrade_list); got=$(list GET /lists/participant.jwt)
-if [ "$lost $up $got" = "204 ok 503" ] && grep -q STATUS-LIST-UNINITIALISED "$work/body"; then pass "after the list's state was deleted an upgrade does not recreate it: GET 503 STATUS-LIST-UNINITIALISED"; else fail "the upgrade after the loss: delete $lost, upgrade $up, GET $got"; fi
-up=$(upgrade_list --set createLists=true); got=$(list GET /lists/participant.jwt)
-if [ "$up $got" = "ok 200" ]; then pass "createLists=true creates it, as the operator asked"; else fail "createLists=true: upgrade $up, GET $got"; fi
+if [ "$lost $up $got" = "204 failed 503" ] && grep -q STATUS-LIST-UNINITIALISED "$work/body"; then pass "after the list's state was deleted an upgrade fails and does not recreate it: GET 503 STATUS-LIST-UNINITIALISED"; else fail "the upgrade after the loss: delete $lost, upgrade $up, GET $got"; fi
+next=$(($(helm history ztd-status-list -n "$ns" -o json | jq 'map(.revision) | max') + 1))
+up=$(upgrade_list --set "createLists.revision=$next,createLists.names={participant}"); got=$(list GET /lists/participant.jwt); bit=$(entry 7 2>/dev/null || echo none)
+if [ "$up $got $bit" = "ok 200 0" ]; then pass "createLists creates the named list in the revision it names ($next)"; else fail "createLists: upgrade $up, GET $got, entry $bit: $(tail -2 "$work/helm.log" | tr '\n' ';')"; fi
+lose_list; up=$(upgrade_list --reuse-values); got=$(list GET /lists/participant.jwt)
+if [ "$lost $up $got" = "204 failed 503" ]; then pass "the permission is spent: a later upgrade that reuses the values does not create the list again"; else fail "the reused permission: delete $lost, upgrade $up, GET $got"; fi
 
 step "An upgrade that changes the roles of a configured store fails loudly"
 sed -i.bak "s/ttl: $ttl/ttl: 30s/" "$work/auth-values.yaml"

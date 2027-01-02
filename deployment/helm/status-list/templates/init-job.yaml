@@ -1,8 +1,8 @@
 {{- include "status-list.validate" . -}}
 # Creates each list's state once, every entry 0, and the signing key if missing. An existing list of
 # the same size is kept as it is (its entries are the scenario's state); one of another size fails the
-# hook. An upgrade creates no list unless createLists is set: a list whose state was lost would come
-# back with every revoked credential valid. Without its state the server answers 503. The Job runs in the mesh like the server:
+# hook. An upgrade creates no list but those createLists names for that very revision: a list whose
+# state was lost would come back with every revoked credential valid. The upgrade fails instead. The Job runs in the mesh like the server:
 # OpenBao admits mesh identities only. Its sidecar is native, so the Job completes.
 # A pre-install/pre-upgrade hook (after its own account, OpenBao rule and network policy, weight -10): the server
 # cannot become ready without the signing key, so a post-install hook would wait on --wait forever.
@@ -40,12 +40,13 @@ spec:
         fsGroup: 65532 # the token (Secret or projected) is mounted 0440: readable through the group
         seccompProfile:
           type: RuntimeDefault
-      {{- if or .Release.IsInstall .Values.createLists }}
       initContainers:
+        {{- $c := .Values.createLists | default dict }}
         {{- range $i, $l := .Values.lists }}
+        {{- $create := or $.Release.IsInstall (and (eq (int $c.revision) $.Release.Revision) (has $l.name ($c.names | default list))) }}
         - name: init-{{ $i }}
           image: "{{ $.Values.image.repository }}@{{ $.Values.image.digest }}"
-          args: [init, --list, {{ $l.name | quote }}, --size, {{ $l.size | quote }}, --keep-existing]
+          args: [init, --list, {{ $l.name | quote }}, --size, {{ $l.size | quote }}, {{ ternary "--keep-existing" "--no-create" $create }}]
           env:
             {{- include "status-list.env" $ | nindent 12 }}
           volumeMounts:
@@ -56,7 +57,6 @@ spec:
             capabilities:
               drop: [ALL]
         {{- end }}
-      {{- end }}
       containers:
         - name: done
           image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"

@@ -1,3 +1,3 @@
-# A string is not a decision to create lists on an upgrade.
-# expect: createLists must be true or false
-createLists: "false"
+# A blanket yes would be reused by every later upgrade.
+# expect: createLists must be {revision, names}
+createLists: "true"
