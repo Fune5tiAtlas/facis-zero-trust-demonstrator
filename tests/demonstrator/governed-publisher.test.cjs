@@ -99,7 +99,7 @@ async function flowOf(s) {
 }
 const zone = z => ({kind:'trust-zone', target:z, payload:{zone:z}});
 const pr = (s, r) => s.gh.pulls.find(p => p.head.ref === PREFIX + r.data.change.change_id);
-const approve = (s, p, login = 'lfortes-dev', state = 'APPROVED') =>
+const approve = (s, p, login = 'reviewer-one', state = 'APPROVED') =>
   s.gh.reviews.set(p.number, [...(s.gh.reviews.get(p.number) || []), {state, commit_id:p.head.sha, user:{login, type:'User'}, submitted_at:new Date().toISOString()}]);
 // What the reconciler does after an approved merge: apply, then write the receipt.
 function deploy(s, r, effect) {
@@ -129,9 +129,9 @@ test('zone change: PR open and merged cannot verify; approved, deployed and obse
   // Desired value written to the PR and echoed nowhere else: still not verified.
   approve(s, p, 'Fune5tiAtlas');   // the author's own approval does not count
   approve(s, p);
-  approve(s, p, 'rgomes-ui', 'CHANGES_REQUESTED');   // an outstanding change request blocks
+  approve(s, p, 'reviewer-two', 'CHANGES_REQUESTED');   // an outstanding change request blocks
   assert.equal(approved(p, s.gh.reviews.get(p.number)), false);
-  approve(s, p, 'rgomes-ui');
+  approve(s, p, 'reviewer-two');
   assert.equal(approved(p, s.gh.reviews.get(p.number)), true);
   s.gh.merge(p);
   assert.equal((await status(f, sub)).data.progress, 'merged');
@@ -150,7 +150,7 @@ test('zone change: PR open and merged cannot verify; approved, deployed and obse
   const rp = pr(s, rev);
   assert.deepEqual(JSON.parse(s.gh.commits.get(rp.head.sha).files[ZONE_FILE]), {zone:'zone-a', ...ident});
   assert.equal(s.gh.commits.get(rp.head.sha).parents[0].sha, p.merge_commit_sha);
-  approve(s, rp, 'rgomes-ui'); s.gh.merge(rp);
+  approve(s, rp, 'reviewer-two'); s.gh.merge(rp);
   deploy(s, rev, () => { s.running.zone = 'zone-a'; });
   assert.equal((await status(f, rev)).data.progress, 'rolled-back');
 });
@@ -235,7 +235,7 @@ test('a merge without a prior approval never publishes, even if approved afterwa
   s.receipts.set(sub.data.change.change_id, {change_id:sub.data.change.change_id, revision:p.merge_commit_sha, ...ident});
   s.running.zone = 'zone-b';
   assert.equal((await status(f, sub)).data.progress, 'unavailable');
-  s.gh.reviews.set(p.number, [{state:'APPROVED', commit_id:p.head.sha, user:{login:'lfortes-dev', type:'User'}, submitted_at:'2999-01-01T00:00:00Z'}]);
+  s.gh.reviews.set(p.number, [{state:'APPROVED', commit_id:p.head.sha, user:{login:'reviewer-one', type:'User'}, submitted_at:'2999-01-01T00:00:00Z'}]);
   assert.equal((await status(f, sub)).data.progress, 'unavailable');
 });
 
@@ -305,21 +305,21 @@ test('an excluded or non-human approval never counts, but their change request s
   const rv = (login, state, type = 'User') => ({state, commit_id:'a'.repeat(40), user:{login, type}});
   assert.equal(approved(pr0, [rv('Fune5ti', 'APPROVED')], [], ['Fune5ti']), false);
   assert.equal(approved(pr0, [rv('bot', 'APPROVED', 'Bot')]), false);
-  assert.equal(approved(pr0, [rv('Fune5ti', 'CHANGES_REQUESTED'), rv('lfortes-dev', 'APPROVED')], [], ['Fune5ti']), false);
-  assert.equal(approved(pr0, [rv('lfortes-dev', 'APPROVED')], [], ['Fune5ti']), true);
+  assert.equal(approved(pr0, [rv('Fune5ti', 'CHANGES_REQUESTED'), rv('reviewer-one', 'APPROVED')], [], ['Fune5ti']), false);
+  assert.equal(approved(pr0, [rv('reviewer-one', 'APPROVED')], [], ['Fune5ti']), true);
   assert.equal(approved(pr0, [rv('fune5ti', 'APPROVED')], [], [' Fune5ti ']), false);
 });
 
 test('with an approver list only its logins approve, and anyone else can still block', () => {
   const pr0 = {head:{sha:'a'.repeat(40)}, user:{login:'author'}, merged_at:null};
   const rv = (login, state) => ({id:login, state, commit_id:'a'.repeat(40), user:{login, type:'User'}});
-  const decide = (...reviews) => approved(pr0, reviews, [], ['Fune5ti'], [' LFortes-dev ', 'Fune5ti', 'author']);
-  assert.equal(decide(rv('lfortes-dev', 'APPROVED')), true);
+  const decide = (...reviews) => approved(pr0, reviews, [], ['Fune5ti'], [' Reviewer-One ', 'Fune5ti', 'author']);
+  assert.equal(decide(rv('reviewer-one', 'APPROVED')), true);
   assert.equal(decide(rv('someone', 'APPROVED')), false);
   assert.equal(decide(rv('Fune5ti', 'APPROVED')), false);   // listed, but excluded
   assert.equal(decide(rv('author', 'APPROVED')), false);    // listed, but the author
-  assert.equal(decide(rv('someone', 'CHANGES_REQUESTED'), rv('lfortes-dev', 'APPROVED')), false);
-  assert.equal(approved(pr0, [rv('lfortes-dev', 'APPROVED')], [], [], []), false);   // an empty list approves nobody
+  assert.equal(decide(rv('someone', 'CHANGES_REQUESTED'), rv('reviewer-one', 'APPROVED')), false);
+  assert.equal(approved(pr0, [rv('reviewer-one', 'APPROVED')], [], [], []), false);   // an empty list approves nobody
 });
 
 test('the kind consumer maps and accepts only the settings its cluster runs', async () => {
