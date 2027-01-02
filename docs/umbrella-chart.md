@@ -316,8 +316,8 @@ the policy from outside the release; the run checks no policy object gets a Helm
    adopts the policy objects that `install.sh` applied. Then: `helm list -n gatekeeper-system` shows `gatekeeper` (chart `gatekeeper-3.23.1`),
    `admission` and `admission-pool`. Compare the zone file's admission settings with the live ones:
    `helm get values admission -n gatekeeper-system` against `admissionProvider` (image digest,
-   repositories, key, allowed digests, replicas) and `helm get values gatekeeper` replicas against
-   `gatekeeper.replicas`. If the zone enforces its data plane (`admission.enforceDataPlane`), run
+   repositories, key, allowed digests, replicas, time limits) and `helm get values gatekeeper` replicas and
+   `validatingWebhookTimeoutSeconds` against `gatekeeper`. If the zone enforces its data plane (`admission.enforceDataPlane`), run
    `scripts/admission/preflight-data-plane.sh <data-plane namespace>`; it must exit 0.
 2. **Build and render.** `helm dependency build deployment/helm/ztd`; set `admission.install: true`
    in the zone file (on IONOS the operator's local copy, with the addresses the committed file leaves

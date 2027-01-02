@@ -287,6 +287,9 @@ jobs:
       - name: Test the digest allow-list parsing
         run: scripts/admission/allowed-digests_test.sh
 
+      - name: Test the change of the admission time limits
+        run: scripts/admission/timeouts_test.sh
+
       - name: Test the data-plane preflight
         run: scripts/admission/preflight-data-plane_test.sh
 
