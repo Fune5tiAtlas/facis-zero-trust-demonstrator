@@ -33,9 +33,10 @@ import (
 
 const usage = `usage:
   status-list serve                      run until SIGTERM; JSON records on stdout
-  status-list init --list NAME --size N [--keep-existing]
+  status-list init --list NAME --size N [--keep-existing | --no-create]
                                          create the list's state, every entry 0; refused if it exists,
-                                         or, with --keep-existing, kept when its size matches
+                                         or, with --keep-existing, kept when its size matches;
+                                         --no-create only checks that it exists with that size
   status-list issuer-key                 print {"<issuer>": {"keys": [<issuer JWK>]}}
 
 flags (each defaults to STATUS_LIST_<NAME>, e.g. --openbao-url and STATUS_LIST_OPENBAO_URL):
@@ -66,7 +67,7 @@ type options struct {
 	writers                                                              []string
 	initList                                                             string
 	initSize                                                             int
-	keepExisting, headerJWK                                              bool
+	keepExisting, noCreate, headerJWK                                    bool
 }
 
 func main() {
@@ -97,11 +98,19 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 			log.Error("signing key not available", "err", err)
 			return 1
 		}
-		err := initList(ctx, kv, o.initList, o.initSize)
-		if errors.Is(err, errExists) && o.keepExisting {
+		err := errExists
+		if !o.noCreate {
+			err = initList(ctx, kv, o.initList, o.initSize)
+		}
+		if errors.Is(err, errExists) && (o.keepExisting || o.noCreate) {
 			// The chart's hook runs this on every upgrade: an existing list of the same size is kept
-			// as it is (its entries are the scenario's state), one of another size is refused.
+			// as it is (its entries are the scenario's state), one of another size is refused, and so
+			// is one without state, which would come back with its revoked credentials valid.
 			st, _, _, rerr := readState(ctx, kv, o.initList)
+			if errors.Is(rerr, errUninitialised) {
+				log.Error("the list has no state and is not created here (the chart's createLists allows it)", "list", o.initList)
+				return 1
+			}
 			if rerr != nil || st.Size != o.initSize {
 				log.Error("existing list differs from the configured size", "list", o.initList, "stored", st.Size)
 				return 1
@@ -245,6 +254,7 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	fs.StringVar(&o.initList, "list", "", "")
 	fs.StringVar(&size, "size", "0", "")
 	fs.BoolVar(&o.keepExisting, "keep-existing", false, "")
+	fs.BoolVar(&o.noCreate, "no-create", false, "")
 	fs.StringVar(&headerJWK, "header-jwk", def("header-jwk", "false"), "")
 	if err := fs.Parse(args); err != nil {
 		return o, err
@@ -262,8 +272,8 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	need := []struct{ name, v string }{{"--signing-key", o.signingKey}, {"--openbao-url", o.openBaoURL}}
 	switch cmd {
 	case "init":
-		if o.initSize, err = strconv.Atoi(size); err != nil || o.initSize < 1 || o.initSize > maxSize {
-			return o, fmt.Errorf("--size must be 1..%d", maxSize)
+		if o.initSize, err = strconv.Atoi(size); err != nil || !validSize(o.initSize) {
+			return o, fmt.Errorf("--size must be a multiple of 8, 8..%d", maxSize)
 		}
 		if !namePattern.MatchString(o.initList) {
 			return o, errors.New("--list must be a list name ([a-z0-9-]{1,63})")
@@ -301,6 +311,9 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	return o, nil
 }
 
+// validSize: whole bytes only, or the padding bits would be published as entries nobody can set.
+func validSize(n int) bool { return n > 0 && n <= maxSize && n%8 == 0 }
+
 func parseLists(s string) (map[string]int, error) {
 	out := map[string]int{}
 	for _, part := range strings.Split(s, ",") {
@@ -309,8 +322,8 @@ func parseLists(s string) (map[string]int, error) {
 		}
 		name, size, ok := strings.Cut(part, ":")
 		n, err := strconv.Atoi(size)
-		if !ok || !namePattern.MatchString(name) || err != nil || n < 1 || n > maxSize {
-			return nil, fmt.Errorf("--lists entry %q: want name:size, size 1..%d", part, maxSize)
+		if !ok || !namePattern.MatchString(name) || err != nil || !validSize(n) {
+			return nil, fmt.Errorf("--lists entry %q: want name:size, size a multiple of 8, 8..%d", part, maxSize)
 		}
 		out[name] = n
 	}

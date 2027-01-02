@@ -7,14 +7,22 @@
 # and is refused a write to it and a second key; then the Go client's token source (internal/transit, the one the connector
 # and the token store use) is run against the real server and API server with a short token ttl:
 # least privilege, renewal at half the lease with a rotated token, a fresh login after the token
-# expired, a restarted client, and refusals of a wrong ServiceAccount, namespace and audience. Last,
+# expired, a restarted client, and refusals of a wrong ServiceAccount, namespace and audience. Then the
+# status list is installed from its chart with that login and zone A's policy
+# (deployment/zone-a/openbao-status-list.hcl): the list is created, written and signed, and still signs and
+# writes once the login's token expired, where the same program on a stored token fails; a list whose state is
+# deleted is not recreated by an upgrade. No mesh runs: the Istio resources are inert and the caller's identity
+# header is sent by the script. Last,
 # an upgrade that changes the roles of a store whose root token is revoked fails loudly instead of
 # leaving the roles unapplied. Short ttls prove expiry and re-login; they are not a soak.
 #
 #   scripts/verify-openbao-kubernetes-auth/verify.sh [--out DIR]   default .dev/openbao-kubernetes-auth-evidence
 #   BIN=<dir with kind and kubectl> ...                           default .tools/bin
 #
-# Needs docker, helm, kind, kubectl, go, jq, sha256sum. KEEP=1 leaves the cluster.
+#   KUBEAUTH_REGISTRY_NAME (default kind-registry-openbao-kubeauth), KUBEAUTH_HOST_REGISTRY (127.0.0.1:5012)
+#
+# Needs docker, helm, kind, kubectl, go, jq, curl, python3 with PyYAML, sha256sum. KEEP=1 leaves the cluster
+# and the registry.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -30,12 +38,13 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-for tool in docker helm kind kubectl go jq sha256sum; do
+for tool in docker helm kind kubectl go jq curl python3 sha256sum; do
   command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 2; }
 done
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 rm -f "$out"/*.txt "$out"/*.json
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "needs bash 4 or later: $BASH_VERSION" >&2; exit 2; }
 
 cluster=${KUBEAUTH_KIND_CLUSTER:-ztd-openbao-kubeauth}
 ns=ztd-mgmt
@@ -44,8 +53,12 @@ role=kubeauth-app
 ttl=20s
 work="$(mktemp -d)"
 export KUBECONFIG="$work/kubeconfig"
-cluster_owned=false
+cluster_owned=false registry_owned=false
+reg_name=${KUBEAUTH_REGISTRY_NAME:-kind-registry-openbao-kubeauth}
+host_reg=${KUBEAUTH_HOST_REGISTRY:-127.0.0.1:5012}
+reg="$reg_name:5000"
 pf_pid=""
+proxy_pid=""
 failures=0
 pass() { echo "PASS  $*" | tee -a "$out/checks.txt"; }
 fail() { echo "FAIL  $*" | tee -a "$out/checks.txt"; failures=$((failures + 1)); }
@@ -55,16 +68,39 @@ cleanup() {
     { cat "$out/checks.txt" 2>/dev/null; echo; echo "verdict: FAIL (the run stopped before its last check)"; } > "$out/verdict.txt"
   fi
   if [ -n "$pf_pid" ]; then kill "$pf_pid" >/dev/null 2>&1 || true; fi
-  if [ -n "${KEEP:-}" ]; then echo "kept: cluster $cluster, KUBECONFIG=$KUBECONFIG"; return; fi
+  if [ -n "$proxy_pid" ]; then kill "$proxy_pid" >/dev/null 2>&1 || true; fi
+  if [ -n "${KEEP:-}" ]; then echo "kept: cluster $cluster, registry $reg_name, KUBECONFIG=$KUBECONFIG"; return; fi
   if [ "$cluster_owned" = true ]; then kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; fi
+  if [ "$registry_owned" = true ]; then docker rm -f "$reg_name" >/dev/null 2>&1 || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
 
 step "Cluster"
-if kind get clusters | grep -Fxq "$cluster"; then echo "refusing to replace an existing cluster" >&2; exit 1; fi
+if kind get clusters | grep -Fxq "$cluster" || docker inspect "$reg_name" >/dev/null 2>&1; then
+  echo "refusing to replace an existing local cluster or registry" >&2; exit 1
+fi
 cluster_owned=true
-kind create cluster --name "$cluster" --image "$KIND_NODE_IMAGE" --wait 120s >/dev/null
+kind create cluster --name "$cluster" --image "$KIND_NODE_IMAGE" --wait 120s --config - <<'EOF' >/dev/null
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      config_path = "/etc/containerd/certs.d"
+EOF
+registry_owned=true
+docker run -d --name "$reg_name" --network kind -p "$host_reg:5000" "$REGISTRY_IMAGE" >/dev/null
+for node in $(kind get nodes --name "$cluster"); do
+  docker exec "$node" mkdir -p "/etc/containerd/certs.d/$reg"
+  printf '[host."http://%s"]\n' "$reg" | docker exec -i "$node" cp /dev/stdin "/etc/containerd/certs.d/$reg/hosts.toml"
+done
+docker build -q -f deployment/docker/status-list/Dockerfile -t "$host_reg/status-list:verify" . >/dev/null
+docker push -q "$host_reg/status-list:verify" >/dev/null
+list_digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$host_reg/status-list:verify" | sed 's/.*@//')
+curl -fsSL "https://raw.githubusercontent.com/istio/istio/${ISTIO_CRDS_VERSION}/manifests/charts/base/files/crd-all.gen.yaml" -o "$work/istio-crds.yaml"
+printf '%s  %s\n' "$ISTIO_CRDS_SHA256" "$work/istio-crds.yaml" | sha256sum -c - >/dev/null
+kubectl apply --server-side -f "$work/istio-crds.yaml" >/dev/null
 for n in "$ns" "$app_ns" kubeauth-b; do kubectl create namespace "$n" >/dev/null; done
 kubectl -n "$app_ns" create serviceaccount "$role" >/dev/null
 kubectl -n "$app_ns" create serviceaccount kubeauth-other >/dev/null
@@ -89,7 +125,23 @@ kubernetesAuth:
         path "transit/keys/kubeauth-test" { capabilities = ["read", "update"] }
         path "transit/keys/kubeauth-signing" { capabilities = ["read"] }
         path "transit/sign/kubeauth-signing" { capabilities = ["update"] }
+    - name: kubeauth-loss
+      namespace: $app_ns
+      serviceAccount: kubeauth-other
+      audience: openbao
+      ttl: $ttl
+      policy: |
+        path "secret/metadata/status-list/participant" { capabilities = ["delete"] }
 EOF
+# The status list's role, with zone A's policy as its file states it.
+python3 - deployment/zone-a/openbao-status-list.hcl "$work/auth-values.yaml" "$ttl" "$ns" <<'PY'
+import sys, yaml
+values = yaml.safe_load(open(sys.argv[2]))
+values["kubernetesAuth"]["roles"].append({"name": "ztd-status-list", "namespace": sys.argv[4], "serviceAccounts": ["status-list", "status-list-init"],
+                                          "audience": "openbao", "ttl": sys.argv[3], "policy": open(sys.argv[1]).read()})
+values["kubernetesAuth"]["signingKeys"].append("demonstrator-issuer")
+yaml.safe_dump(values, open(sys.argv[2], "w"), sort_keys=False)
+PY
 helm repo add openbao https://openbao.github.io/openbao-helm >/dev/null 2>&1 || true
 helm dependency build deployment/helm/ztd-openbao >/dev/null
 scripts/ci/verify-chart-dependencies.sh deployment/helm/ztd-openbao
@@ -200,6 +252,82 @@ else
   fail "token source: $(grep -- '--- \(FAIL\|SKIP\)' "$out/go-test.txt" | tr '\n' ';')"
 fi
 if grep -q "eyJ" "$out/go-test.txt"; then fail "a JWT reached the test output"; fi
+
+step "The status list logs in with its own accounts (ttl $ttl)"
+td=kubeauth.invalid writer="spiffe://kubeauth.invalid/ns/$ns/sa/status-list-writer" list_issuer=https://issuer.kubeauth.invalid
+kubectl proxy --port=0 > "$work/proxy" 2>&1 &
+proxy_pid=$!
+for _ in $(seq 1 50); do grep -q 'Starting to serve' "$work/proxy" && break; sleep 0.2; done
+proxy_port=$(sed -n 's/.*127\.0\.0\.1:\([0-9]*\).*/\1/p' "$work/proxy")
+# list METHOD PATH [curl args]: the list's pod through the API server; prints the code, the body in $work/body.
+list() {
+  local method=$1 path=$2 pod; shift 2
+  pod=$(kubectl -n "$ns" get pod -l app.kubernetes.io/name=status-list --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+  curl -sS -m 20 -o "$work/body" -w '%{http_code}' -X "$method" "$@" "http://127.0.0.1:$proxy_port/api/v1/namespaces/$ns/pods/$pod:8080/proxy$path" || true
+}
+set_entry() { list PUT "/lists/participant/entries/$1" -H "X-Forwarded-Client-Cert: By=spiffe://$td/x;Hash=00;Subject=\"\";URI=$writer" --data "$2"; }
+# entry N of the signed list: its payload's status_list.lst is zlib over one bit per entry.
+entry() { python3 -c 'import base64,json,sys,zlib
+d=lambda s: base64.urlsafe_b64decode(s+"="*(-len(s)%4))
+b=zlib.decompress(d(json.loads(d(open(sys.argv[1]).read().split(".")[1]))["status_list"]["lst"])); i=int(sys.argv[2]); print(b[i//8]>>(i%8)&1)' "$work/body" "$1"; }
+cat > "$work/status-list.yaml" <<EOF
+image: {repository: $reg/status-list, digest: "$list_digest"}
+issuer: $list_issuer
+lists: [{name: participant, size: 1024}]
+writers: ["$writer"]
+readers: ["spiffe://$td/ns/$ns/sa/verification-service"]
+openbao: {address: "http://ztd-openbao.$ns.svc:8200", keyVersion: 1, auth: {method: kubernetes, role: ztd-status-list}}
+mesh: {trustDomain: $td}
+EOF
+if helm install ztd-status-list deployment/helm/status-list -n "$ns" -f "$work/status-list.yaml" --wait --wait-for-jobs --timeout 4m > "$work/helm.log" 2>&1; then
+  pass "the status list is installed without a token Secret: its init Job (ServiceAccount status-list-init) created the list, its server (status-list) is ready, both on the role ztd-status-list"
+else
+  fail "the status list's install: $(tail -3 "$work/helm.log" | tr '\n' ';')"
+fi
+put=$(set_entry 7 1); got=$(list GET /lists/participant.jwt); bit=$(entry 7 2>/dev/null || echo none)
+if [ "$put $got $bit" = "200 200 1" ]; then pass "an entry is written and read back in the signed list (PUT 200, GET 200, entry 7 = 1)"; else fail "the list's entry: PUT $put, GET $got, entry $bit"; fi
+# The same program, from this host, on a login that is refused and on a stored token that expires.
+go build -o "$work/status-list" ./services/status-list
+key_of() { env -i "$work/status-list" issuer-key --issuer "$list_issuer" --signing-key demonstrator-issuer --openbao-url http://127.0.0.1:18200 "$@" 2>&1; }
+kubectl -n "$ns" create token status-list --audience openbao --duration 10m > "$jwts/status-list"
+kubectl -n "$ns" create token status-list --audience not-openbao --duration 10m > "$jwts/status-list-aud"
+right=no wrong_sa=refused wrong_aud=refused
+key_of --openbao-auth-role ztd-status-list --openbao-jwt-file "$jwts/status-list" > "$work/key.txt" && grep -q '"demonstrator-issuer-v1"' "$work/key.txt" && right=yes
+key_of --openbao-auth-role ztd-status-list --openbao-jwt-file "$jwts/good" >/dev/null && wrong_sa=let-in
+key_of --openbao-auth-role ztd-status-list --openbao-jwt-file "$jwts/status-list-aud" >/dev/null && wrong_aud=let-in
+if [ "$right $wrong_sa $wrong_aud" = "yes refused refused" ]; then pass "its account reads the key; another account and a wrong audience are refused"; else fail "own account $right, other account $wrong_sa, wrong audience $wrong_aud"; fi
+curl -sS -X POST --data-binary @- http://127.0.0.1:18200/v1/auth/kubernetes/login \
+  < <(jq -n --rawfile jwt "$jwts/status-list" '{role: "ztd-status-list", jwt: ($jwt | rtrimstr("\n"))}') | jq -r '.auth.client_token // empty' > "$jwts/status-list-stored"
+live=no after=refused
+key_of --openbao-token-file "$jwts/status-list-stored" >/dev/null && live=yes
+sleep $((${ttl%s} + 5))
+key_of --openbao-token-file "$jwts/status-list-stored" >/dev/null && after=works
+if [ "$live $after" = "yes refused" ]; then pass "on a stored token the program works while it lives and fails once it expired"; else fail "a stored token: live $live, after its ttl $after"; fi
+put=$(set_entry 7 0); got=$(list GET /lists/participant.jwt); bit=$(entry 7 2>/dev/null || echo none)
+restarts=$(kubectl -n "$ns" get pod -l app.kubernetes.io/name=status-list -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')
+if [ "$put $got $bit $restarts" = "200 200 0 0" ]; then pass "past the login token's whole life the running list still writes and signs, without a restart (PUT 200, GET 200, entry 7 = 0)"; else fail "the list past the token's life: PUT $put, GET $got, entry $bit, restarts $restarts"; fi
+kubectl -n "$ns" logs -l app.kubernetes.io/name=status-list --tail=-1 > "$out/status-list.log" 2>&1 || true
+if grep -q "eyJ" "$out/status-list.log"; then fail "a JWT reached the list's log"; fi
+
+step "An upgrade never brings a lost list back as valid"
+upgrade_list() { helm upgrade ztd-status-list deployment/helm/status-list -n "$ns" -f "$work/status-list.yaml" "$@" --wait --wait-for-jobs --timeout 4m > "$work/helm.log" 2>&1 && echo ok || echo failed; }
+put=$(set_entry 7 1); up=$(upgrade_list); got=$(list GET /lists/participant.jwt); bit=$(entry 7 2>/dev/null || echo none)
+if [ "$put $up $got $bit" = "200 ok 200 1" ]; then pass "an upgrade keeps a revoked entry (entry 7 = 1)"; else fail "the upgrade of a whole list: PUT $put, upgrade $up, GET $got, entry $bit: $(tail -2 "$work/helm.log" | tr '\n' ';')"; fi
+# The loss: a role of this test's own may delete the state, and nothing else.
+lose_list() {
+  curl -sS -X POST --data-binary @- http://127.0.0.1:18200/v1/auth/kubernetes/login \
+    < <(jq -n --arg jwt "$(kubectl -n "$app_ns" create token kubeauth-other --audience openbao --duration 10m)" '{role: "kubeauth-loss", jwt: $jwt}') \
+    | jq -r '"X-Vault-Token: " + (.auth.client_token // "")' > "$jwts/loss-header"
+  lost=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -H "@$jwts/loss-header" http://127.0.0.1:18200/v1/secret/metadata/status-list/participant)
+}
+lose_list
+up=$(upgrade_list); got=$(list GET /lists/participant.jwt)
+if [ "$lost $up $got" = "204 failed 503" ] && grep -q STATUS-LIST-UNINITIALISED "$work/body"; then pass "after the list's state was deleted an upgrade fails and does not recreate it: GET 503 STATUS-LIST-UNINITIALISED"; else fail "the upgrade after the loss: delete $lost, upgrade $up, GET $got"; fi
+next=$(($(helm history ztd-status-list -n "$ns" -o json | jq 'map(.revision) | max') + 1))
+up=$(upgrade_list --set "createLists.revision=$next,createLists.names={participant}"); got=$(list GET /lists/participant.jwt); bit=$(entry 7 2>/dev/null || echo none)
+if [ "$up $got $bit" = "ok 200 0" ]; then pass "createLists creates the named list in the revision it names ($next)"; else fail "createLists: upgrade $up, GET $got, entry $bit: $(tail -2 "$work/helm.log" | tr '\n' ';')"; fi
+lose_list; up=$(upgrade_list --reuse-values); got=$(list GET /lists/participant.jwt)
+if [ "$lost $up $got" = "204 failed 503" ]; then pass "the permission is spent: a later upgrade that reuses the values does not create the list again"; else fail "the reused permission: delete $lost, upgrade $up, GET $got"; fi
 
 step "An upgrade that changes the roles of a configured store fails loudly"
 sed -i.bak "s/ttl: $ttl/ttl: 30s/" "$work/auth-values.yaml"

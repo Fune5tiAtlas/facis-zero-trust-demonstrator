@@ -3,7 +3,8 @@ name: OpenBao Kubernetes auth
 # The ztd-openbao release with the Kubernetes auth method on a throwaway kind cluster: the bootstrap
 # enables the method, creates a role's signing key and writes the role; a pod logs in with its
 # projected token, reads the key and signs with it and is refused everything else; the services'
-# token source runs against the real server; an upgrade that changes the roles of a configured
+# token source runs against the real server; the status list runs from its chart on
+# that login, past its token's life, and a lost list is not recreated; an upgrade that changes the roles of a configured
 # store fails loudly. The cases are in scripts/verify-openbao-kubernetes-auth/verify.sh; the records
 # are published as an artifact and never committed.
 on:
@@ -12,6 +13,10 @@ on:
       - 'deployment/helm/ztd-openbao/**'
       - 'scripts/verify-openbao-kubernetes-auth/**'
       - 'internal/transit/**'
+      - 'services/status-list/**'
+      - 'deployment/helm/status-list/**'
+      - 'deployment/docker/status-list/**'
+      - 'deployment/zone-a/openbao-status-list.hcl'
       - 'go.mod'
       - 'go.sum'
       - 'scripts/ci/verify-chart-dependencies.sh'
@@ -24,6 +29,10 @@ on:
       - 'deployment/helm/ztd-openbao/**'
       - 'scripts/verify-openbao-kubernetes-auth/**'
       - 'internal/transit/**'
+      - 'services/status-list/**'
+      - 'deployment/helm/status-list/**'
+      - 'deployment/docker/status-list/**'
+      - 'deployment/zone-a/openbao-status-list.hcl'
       - 'go.mod'
       - 'go.sum'
       - 'scripts/ci/verify-chart-dependencies.sh'

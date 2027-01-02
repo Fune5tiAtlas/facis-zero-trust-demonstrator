@@ -7,9 +7,17 @@ image:
 # it with the key `status-list issuer-key` prints.
 issuer: ""
 
-# The lists served, each with its number of entries (1 bit each). Their state is created once by the
-# init hook (`status-list init --keep-existing`): an existing list of the same size is kept.
+# The lists served, each with its number of entries (1 bit each, a multiple of 8). Their state is created
+# by the init hook of the first install (`status-list init --keep-existing`): an existing list of the
+# same size is kept.
 lists: []   # e.g. [{name: participant, size: 1024}]
+# Let one upgrade create the named lists, which have no state: to add a list, or after a first install
+# that failed. revision is the release revision that upgrade will get (the last one of `helm history`
+# plus 1), so the permission is spent with it even where the values are reused. A list that lost its
+# state is created with every entry valid, its revoked credentials included.
+createLists:
+  revision: 0
+  names: []
 
 # The SPIFFE IDs allowed to set entries (PUT /lists/<name>/entries/<idx>): the scenario-hook
 # runner's, spiffe://<trust domain>/ns/ztd-data/sa/scenario-hooks. Refused for everyone else, by the

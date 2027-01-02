@@ -275,6 +275,14 @@ func TestPutThenGetAndRestart(t *testing.T) {
 	}
 }
 
+func TestListSizes(t *testing.T) {
+	for in, ok := range map[string]bool{"a:8": true, "a:1024": true, "a:65536": true, "a:0": false, "a:9": false, "a:65544": false} {
+		if _, err := parseLists(in); (err == nil) != ok {
+			t.Errorf("--lists %s: %v, want accepted %t", in, err, ok)
+		}
+	}
+}
+
 func TestWritesAreRefused(t *testing.T) {
 	kv := newFakeVault(t)
 	_ = initList(context.Background(), kv, "participant", 16)
@@ -287,6 +295,7 @@ func TestWritesAreRefused(t *testing.T) {
 		{"3", "1", "spiffe://zone-a.test/ns/ztd-data/sa/ztd-participant", 403},
 		{"3", "2", writer, 400},
 		{"3", "yes", writer, 400},
+		{"3", "1       garbage", writer, 400},
 		{"16", "1", writer, 400},
 		{"-1", "1", writer, 400},
 		{"03", "1", writer, 400},
