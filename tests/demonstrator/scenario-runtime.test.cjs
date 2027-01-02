@@ -365,7 +365,7 @@ function liveRun(t,{values={},errors={},feed,expected=EXPECTED}={}) {
 const channel=(state,extra={})=>({source:'gateway-a',kind:'channel_state',ts:new Date().toISOString(),
   run_id:'gateway-a-1',seq:7,correlation_id:'gateway-a-1',payload:{state,detail:'binding_sha256=ab peer=spiffe://b/gateway',...extra}});
 const decision=(state,extra={})=>({source:'guard-b',kind:'decision',ts:new Date().toISOString(),
-  run_id:'guard-b-1',seq:9,correlation_id:'guard-decision',payload:{state,caller_spiffe_id:'spiffe://b/store',resource:'GET /reports',...extra}});
+  run_id:'guard-b-1',seq:9,correlation_id:'guard-decision',payload:{state,caller_spiffe_id:'spiffe://b/store',resource:'POST https://guard.zone-b.invalid/demo',...extra}});
 // Serves events as they are at the time of asking, with the real feed's time rule.
 const feedOf=(...events)=>({watch:()=>true,missed:()=>false,since:(source,kind,from)=>events.map(e=>typeof e==='function'?e():e)
   .filter(e=>e.source===source && e.kind===kind && Date.parse(e.ts)>=from)});
@@ -387,7 +387,7 @@ test('a live journey runs the seven steps in order under one run ID and shows no
   assert.deepEqual(states(run),Array(7).fill('passed'));
   for (const {step,body} of f.calls) assert.equal(body.requestId,runId+'-'+step);
   assert.deepEqual(run.steps.filter(s=>s.matchedByTime).map(s=>[s.id,s.requestId]),[['channel','gateway-a-1/7'],['decision','guard-b-1/9']]);
-  assert.match(run.steps[5].detail,/^spiffe:\/\/b\/store GET \/reports$/);
+  assert.match(run.steps[5].detail,/^spiffe:\/\/b\/store POST https:\/\/guard\.zone-b\.invalid\/demo$/);
   // The run leaves the scenario as it found it, for every viewer.
   assert.equal(fs.existsSync(f.recoveryFile),false);
   const status=await f.h.status();
@@ -406,6 +406,17 @@ test('a journey set to read guard-a takes its decision and not guard-b\'s',async
     await f.h.hook('reset');
     const {run}=(await f.h.hook('run')).body.data.scenario;
     assert.deepEqual([run.steps[5].source,run.steps[5].state],['guard-a',state]);
+    t.mock.restoreAll();
+  }
+});
+
+test('an allowed call for another resource does not confirm the report, and a denial of the caller always counts',async t=>{
+  const other={resource:'GET https://guard.zone-b.invalid/state'};
+  for (const [state,row] of [['allowed','unknown'],['denied','failed']]) {
+    const f=liveRun(t,{feed:feedOf(()=>channel('attested'),()=>decision(state,other))});
+    await f.h.hook('reset');
+    const {run}=(await f.h.hook('run')).body.data.scenario;
+    assert.equal(run.steps[5].state,row);
     t.mock.restoreAll();
   }
 });

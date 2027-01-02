@@ -275,7 +275,7 @@ test('IF-01 keeps stale panels unknown and discards late or malformed observatio
 test('the live journey needs a confirmation, shows each step in words, and is view-only for an observer', async () => {
   const steps = ['registration','issued','presented','token','channel','decision','response'].map(id => ({id,state:'not_run'}));
   Object.assign(steps[0],{state:'passed'});
-  Object.assign(steps[2],{state:'failed',reason:'CRED-REVOKED',message:'The credential is revoked.'});
+  Object.assign(steps[2],{state:'failed',at:'2027-01-01T10:00:05.000Z',reason:'CRED-REVOKED',message:'The credential is revoked.'});
   const live = {scenarioLive:true,scenarioState:'idle',scenarioCanRun:true};
   const reply = () => ({data:{scenario:{attemptId:'a'.repeat(43),mode:'live',fixtureOnly:false}}});
   const {app, session, calls, template} = await fixture(live, reply);
@@ -289,6 +289,10 @@ test('the live journey needs a confirmation, shows each step in words, and is vi
   assert.deepEqual(app.liveRun.steps.map(s => s.stateLabel), ['Passed','Not run','Failed','Not run','Not run','Not run','Not run']);
   assert.match(app.journeyObservation, /Refused, as expected/);
   assert.match(template, /<ol class="live-run">/);
+  // The Evidence tab shows the same run, not an empty fixture record.
+  assert.deepEqual(JSON.parse(JSON.stringify(app.eventMessages)), [{at:'10:00:05.000',direction:'Scenario runner',status:'Failed',
+    text:'Credential presented · Failed · CRED-REVOKED · The credential is revoked.'}]);
+  assert.match(template, /<aside v-if="liveRun" class="decision-record">[^]*?liveRun\.runId[^]*?<aside v-else class="decision-record">/);
   // Every state is also a word, and only a confirmed step is green.
   for (const word of ['Waiting','Running','Unknown','Not run','Failed']) assert.notEqual(app.statusClass(word), 'status-success');
   assert.equal(app.statusClass('Passed'), 'status-success');

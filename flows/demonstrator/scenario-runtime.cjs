@@ -34,7 +34,7 @@ const FEED_TRIES = 30, FEED_WAIT_MS = 2000;
 function look(source, row, from, good, bad) {
   const events = source?.since(row.source,good==='attested' ? 'channel_state' : 'decision',from) || [];
   const seen = events.findLast(bad) || !source?.missed(row.source,from) &&
-    events.findLast(e => e.payload.state===good && row.expects(e.payload));
+    events.findLast(e => e.payload.state===good && row.expects(e.payload) && (!row.asks || row.asks.test(e.payload.resource)));
   if (!seen) {
     if (row.state==='passed') Object.assign(row,{state:'running',at:undefined,requestId:undefined,detail:undefined});
     return;
@@ -77,6 +77,8 @@ async function liveJourney({perform,runId,revoked,feed:binding,now,show,expected
   Object.defineProperty(rows[4],'expects',{value:p => p.detail?.length<512 && // at 512 the feed may have cut the peer's name short
     p.detail.split(' ').includes('peer=' + expected.gatewayPeer)});
   Object.defineProperty(rows[5],'expects',{value:p => p.caller_spiffe_id===expected.guardCaller});
+  // Only an allowed call of the report's own kind confirms the row; any denial of the caller counts against it.
+  Object.defineProperty(rows[5],'asks',{value:/^POST https?:\/\/\S+\/demo$/});
   const journey = {runId,startedAt:new Date(now()).toISOString(),result:'running',steps:rows};
   show(journey);
   const begin = (row,...names) => Object.assign(row,{state:'running',requestId:names.map(n => runId + '-' + n).join(' ')});
