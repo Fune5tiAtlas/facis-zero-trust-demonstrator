@@ -745,6 +745,21 @@ findings add that such a run moves a zone to upstream `main` with the rules byte
 rendering the same 4 objects, and that pointing the zones at the candidate would change one rule:
 `allowed-repositories` gains `allowedDigests`, empty by default.
 
+Zone A changed after those reads: do not run the command above there. Since 18 December 2026 it reads the
+signed policy package through its policy puller, and its parent Application follows upstream at commit
+`40965cd1`, no longer `feat/admission-gitops` ([record](../evidences/zt-12-2026-12-18/README.md)). Three cases:
+
+- As written, the command is refused on zone A and changes nothing.
+- With `POLICY_REPOSITORY` and `PULLER_IMAGE` added and `REVISION=feat/admission-gitops` kept, it is not
+  refused, and that is worse: the chart at that branch (`1c9eea7c`) does not know the package, so the zone's
+  policy goes back to Git before the installer's last check fails.
+- To stay on the package, `REPO_URL` and `REVISION` are the ones the parent Application has
+  (`.spec.source.repoURL` and `.spec.source.targetRevision`, read as for `<fork URL>` above),
+  `POLICY_REPOSITORY` is its `.spec.source.helm.valuesObject.package.repository`, and `PULLER_IMAGE` is the
+  image of the CronJob `ztd-policy-puller`. This run has no record on zone A yet.
+
+`BACK_TO_GIT=1` sends zone A back to Git. The record leaves zone B on Git.
+
 A run without `POLICY_REPOSITORY` does not send a zone that reads the policy package back to Git. The
 installer first reads what the zone has, the package repository on the parent Application
 `ztd-admission` and the release `policy-puller`; when either is there it refuses the run before it
@@ -753,8 +768,8 @@ and says "(policy puller installed)" when the release is there. `BACK_TO_GIT=1`,
 the zone back to Git: the puller, the repository and its lane go (`scripts/argocd/install.sh`, its
 header and lines 86 to 95 and 214 to 219; `deployment/argocd/README.md`, "Policy from the registry";
 [osc.md, step 5](osc.md#5-admission-control)). Once the puller is installed, every run therefore gives
-`POLICY_REPOSITORY` and `PULLER_IMAGE` again. With no package and no puller on either zone (the team's
-findings above), the command above is not refused. The
+`POLICY_REPOSITORY` and `PULLER_IMAGE` again. With no package and no puller, as on
+both zones on 9 December (the team's findings above), the command above is not refused. The
 `TRUST_REPOSITORY` above is the one of `admissionProvider.trust.repositories` in both zone files; the
 script stops when it is not among the provider's (its header).
 
