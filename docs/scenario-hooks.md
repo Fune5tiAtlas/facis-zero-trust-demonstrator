@@ -90,5 +90,5 @@ database ping), `--tls-cert-file`, `--tls-key-file`, `--bearer-file`, `--databas
   mounts the credential alone. It still sends its own fresh challenge and checks the signed outcome itself.
 
 Zone B's settings, and what each release there admits, are in
-[`deployment/helm/values/token-path/zone-b/scenario-runner`](../deployment/helm/values/token-path/zone-b/README.md#the-scenario-runner).
+[`deployment/helm/values/token-path/zone-b/scenario-runner`](../deployment/helm/values/token-path/zone-b/scenario-runner/README.md).
 They are not installed.
