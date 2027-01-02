@@ -177,7 +177,38 @@
       "codes": {
         "CFG-SCHEMA-INVALID": { "meaning": "The change payload fails its JSON Schema" },
         "CFG-SHAPE-INVALID": { "meaning": "The change payload fails its SHACL shape" },
-        "CFG-NOT-AUTHORISED": { "meaning": "The requester's role may not make this kind of change", "http": 403 }
+        "CFG-NOT-AUTHORISED": { "meaning": "The requester's role may not make this kind of change", "http": 403 },
+        "CFG-PROVIDER-UNAVAILABLE": { "meaning": "The publication provider is unavailable or cannot confirm the required checks", "http": 503 },
+        "CFG-REAL-API-UNAVAILABLE": { "meaning": "The requested live adapter is unavailable for this change", "http": 400 },
+        "CFG-REVERT-NOT-AVAILABLE": { "meaning": "The change has not been verified or a revert already exists", "http": 409 },
+        "CFG-REGISTRY-INVALID": { "meaning": "The registry does not confirm the requested policy bundle and revision" },
+        "CFG-BASELINE-INVALID": { "meaning": "The current configuration, revision or entry identity cannot serve as a restoration baseline" },
+        "CFG-BASELINE-CHANGED": { "meaning": "The current configuration, revision or entry identity differs from the verified change" },
+        "CFG-NO-CHANGE": { "meaning": "The requested configuration already matches the current value" },
+        "CFG-REVIEW-REJECTED": { "meaning": "The change was declined, or its pull request closed or reopened, before publication", "http": null },
+        "CFG-CHANGE-NOT-FOUND": { "meaning": "The requested change identifier has no retained record", "http": 404 },
+        "CFG-SUBMISSION-IN-PROGRESS": { "meaning": "The publication provider is still processing the submission", "http": 409 },
+        "CFG-PUBLISHER-CONFIG": { "meaning": "The publisher or reconciler was started with settings it does not accept", "http": null },
+        "CFG-UNSUPPORTED-KIND": { "meaning": "This deployment publishes no change of the requested kind", "http": null },
+        "CFG-NO-CONSUMER": { "meaning": "No running service in this deployment consumes the setting", "http": null },
+        "CFG-DUPLICATE-PR": { "meaning": "More than one pull request exists for one change identifier", "http": null },
+        "CFG-BRANCH-FOREIGN": { "meaning": "The change's branch holds a commit the publisher did not build on the expected baseline", "http": null },
+        "CFG-BASELINE-NOT-RUNNING": { "meaning": "The declared configuration is not what the consumer is running", "http": null },
+        "CFG-TRAIN-MAPPING-MISSING": { "meaning": "A trust-zone selection names only half of a TRAIN entry identity", "http": null },
+        "CFG-SUBMISSION-UNKNOWN": { "meaning": "No pull request exists yet for the change identifier", "http": null },
+        "CFG-MERGED-WITHOUT-APPROVAL": { "meaning": "The change was merged without an approval that counted at the merge", "http": null },
+        "CFG-HISTORY-TOO-LONG": { "meaning": "A pull request's history is longer than the publisher reads, so nothing is decided on a part of it", "http": null },
+        "CFG-UNMAPPED-FILES": { "meaning": "The pull request changes something other than one mapped configuration file", "http": null },
+        "CFG-VALUE-INVALID": { "meaning": "The reconciler refused the value in the pull request's configuration file", "http": null }
+      }
+    },
+    "UI": {
+      "layer": "demonstrator authorisation",
+      "http": 403,
+      "ui": "AUTHORISATION-STATE",
+      "codes": {
+        "UI-NOT-AUTHORISED": { "meaning": "The authenticated user lacks the role required for the requested action" },
+        "UI-AUTHORISED": { "meaning": "The requested action passed the role check and was recorded in the audit log", "http": null }
       }
     },
     "VIS": {

@@ -1,12 +1,8 @@
 # IF-06 governed changes
 
 The UI can preview a [configuration change](scenarios.md#configuration-boundary).
-This page describes the workflow that turns such a change into a reviewed pull
-request. The identity flow does not call it yet, so the UI still only previews;
-until then `scripts/governed-config/command.cjs` runs its commands for a local proof.
-That runner signs nobody in: it takes the role from its caller and has no scenario
-lock, so it is not an access control. In a deployment, to request publication, an operator needs a configured server adapter and the scenario
-publication lock. The adapter may write only a proposal, a head
+To request publication, an operator needs a configured server adapter and the
+scenario publication lock. The adapter may write only a proposal, a head
 branch and its pull request, through the approved repository workflow. The external publisher owns
 review enforcement, deployment and [TRAIN publication](tspa-publish-api.md).
 ORCE has no direct write path to the cluster, DNS or TSPA.
@@ -17,11 +13,45 @@ ORCE has no direct write path to the cluster, DNS or TSPA.
 | --- | --- | --- |
 | `trust-zone` | `zone-a` or `zone-b` | `zone` must equal the target. Restore the prior selection on revert. |
 | `policy-ref` | `guard-a` or `guard-b` | `bundle` and `revision` must exist together in the registry. |
-| `measurement` | `zone-a-gateway` or `zone-b-gateway` | `digest` must be `sha256:` plus 64 lowercase hex characters. The bundled publisher has no consumer for it. |
-| `mock-replacement` | `participant-backend` or `protected-resource` | `adapter` is `mock` or `real`. `real` is refused with `CFG-REAL-API-UNAVAILABLE`. |
+| `measurement` | `zone-a-gateway` or `zone-b-gateway` | `digest` must be `sha256:` plus 64 lowercase hex characters. The publisher preserves the entry identity. |
+| `mock-replacement` | `participant-backend` or `protected-resource` | `adapter` is `mock` or `real`, nothing else. `real` passes only for a role the deployment approved a service for ([approved real targets](#approved-real-targets)); otherwise it is refused with `CFG-REAL-API-UNAVAILABLE`. A change to the same value is rejected. |
+| `protected-resource` | `sample-report` | `endpoint` is `resource-a` or `resource-b`. |
+| `participant-backend` | `journey` | `backend` is `participant-a` or `participant-b`. |
+| `attestation-procedure` | `zone-a-zone-b` | `mode` is `mutual`, `server-side` or `client-side` ([attestation modes](attested-channel.md#attestation-modes)). |
+| `dns-record` | `zone-a-trust-list` | `uri` is an HTTPS URL without credentials, port, query or fragment, at most 200 characters. |
 
 An invalid value of any kind is refused before any provider call with HTTP 400 `CFG-SCHEMA-INVALID`.
 A well-formed `policy-ref` that the registry does not confirm is refused with HTTP 422 `CFG-REGISTRY-INVALID`.
+
+Issuer operations depend on the IF-06 schema present in the checkout. Run
+`node scripts/application/check-train-contract.mjs` after installing the
+repository's development dependencies. It checks the zone review and revert
+against the checked-out schema. With issuer support present, it checks the
+issuer fixtures and models a suspend and exact restore in memory. It also
+checks that the application refuses an unapproved issuer submission.
+
+## Approved real targets
+
+The ORCE chart's `approvedRealTargets` lists, by role, the service approved to replace a mock
+application role, and gives it to the flows as `FACIS_APPROVED_REAL_TARGETS`. Only
+`participant-backend` can be listed, with the base URL of its service (http or https, a DNS name
+and optional port, nothing after them), for example
+`participant-backend: http://ztd-participant-b.ztd-data.svc:8085`. The protected resource is reached
+through the guard alone, so it is never replaced from ORCE.
+
+The flows read the setting once, when they start: a JSON object of role to an http or https
+origin. A setting that is not one approves nothing, and the flow logs why. The chart is stricter: it
+renders only a DNS name, never an IP address. The session answer names the approved roles, and the UI offers
+`real` for those only; the flow checks again on every preview and submission, a revert included.
+The request carries only `{"adapter": "real"}`; the service's URL is never taken from it. The
+approval applies to what is newly asked for only: a recorded `real` change, or `real` as the
+provider's current value, stays readable once the approval is removed, and going back to `mock` is
+always possible.
+
+An approved `real` is a change accepted for review like any other. Nothing in the deployed Journey
+reads `mock-replacement`, so it does not reroute the Journey. The local preparation adapters in
+[flows/README.md](https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/blob/main/flows/README.md#preparing-replacement-of-both-application-roles) show what a
+real Participant backend is: its own `POST /demo`, at exactly the approved base URL.
 
 Confirm the reversible change kind with the provider owner. A zone selection
 cannot prove issuer publication. If the agreed test is issuer-only, keep it
@@ -46,11 +76,11 @@ TSPA and the live issuer list remain outside the application.
 
 ## Server binding
 
-The identity flow binds the factory in `flows/demonstrator/governed-config.js`,
-once it calls it, with the existing preview validator, a server UUID generator and the scenario
+The identity flow uses the factory in `flows/demonstrator/governed-config.js`
+with the existing preview validator, a server UUID generator and the scenario
 gate's `beginPublication`. The latter returns a release callback or refuses a
 conflicting operation. For live mode provide the approved adapter via
-`functionGlobalContext.facisGovernedProvider`.
+`functionGlobalContext.facisGovernedProvider` and the [private runtime](ztd-runtime-setup.md).
 The scenario must be ready for publication. A missing provider, method,
 journal or lock disables live publication. Fixture rehearsals use only
 `functionGlobalContext.facisGovernedFixtureProvider`, a dedicated test
@@ -190,10 +220,16 @@ retain the lock. Refreshing status performs reads only. A matching read-back
 or definitive rejection releases the lock. A verified status describes the
 observation time. Check current effective state before relying on it later.
 
-Run the workflow and publisher tests from the repository root.
+## Redeploy during review
+
+Avoid a redeploy while a change is pending. On flow stop the retiring instance releases its publication lease. The journal keeps the pending change. The replacement instance reacquires the lease and resumes status checks by the original change ID. Do not resubmit. A pending review still blocks conflicting work until the outcome is reconciled.
+
+On an affected older build a redeploy during review can leave hooks unavailable and configuration returning HTTP 503. Pause operations, confirm that no hook is in flight, preserve the journal, recovery marker, generation and audit, and ask the runtime owner to restart the single ORCE process in the approved window. Verify status against the same change ID and check hook availability after reconciliation. Repeating the flow deploy alone does not clear a stranded lease.
+
+Run the workflow and identity integration tests from the repository root.
 
 ```sh
-node --test tests/demonstrator/governed-config.test.cjs tests/demonstrator/governed-publisher.test.cjs
+node --test tests/demonstrator/governed-config.test.cjs tests/demonstrator/governed-identity.test.cjs
 ```
 
 These tests use an in-memory adapter. Live acceptance
