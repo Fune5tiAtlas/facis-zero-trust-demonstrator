@@ -31,7 +31,10 @@ provider's own code and with cosign. The log shows 29 `verified` lines from the 
 
 ## Read back from the registry, apart from the release
 
-Workflow `zt-harbor-evidence.yml`, job "ZT-71 read back and verify", run 50238392100. The job logged in
+Workflow [zt-harbor-evidence.yml](zt-harbor-evidence.yml), job "ZT-71 read back and verify", run 50238392100.
+The workflow ran from `.github/workflows` on the branch of this record, and on that branch only. It is kept here as
+it ran, where GitHub does not run it: it reads the registry's read-only account outside the environment `release`,
+which `scripts/supplychain/signing-workflows_test.py` refuses in a workflow of this repository. The job logged in
 with the read-only robot account ([read-verify/verify.txt](read-verify/verify.txt)):
 
 - The provider's code (`cmd/imageverify`) reports `verified` for all 29 digests: signature by the trusted
