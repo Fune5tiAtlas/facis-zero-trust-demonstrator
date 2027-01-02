@@ -6,6 +6,7 @@ trustDomain: zone-b.trust.facis.cloud
 runtime:
   retireCallers: [{namespace: ztd-m3-b, name: scenario-hooks}]
   acquireCallers: [{namespace: ztd-m3-b, name: scenario-hooks}]
+  presentCallers: [{namespace: ztd-m3-b, name: scenario-hooks}]
 networkPolicy:
   ingressFrom:
     - podSelector: {matchLabels: {app.kubernetes.io/name: ztd-guard}}

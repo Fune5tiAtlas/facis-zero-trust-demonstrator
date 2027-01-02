@@ -40,6 +40,9 @@ type Config struct {
 	// AcquireCallers are the SPIFFE IDs allowed to call /internal/acquire (the scenario-hook runner).
 	// With none, every call to it is refused.
 	AcquireCallers []string
+	// PresentCallers are the SPIFFE IDs allowed to call /internal/present (the scenario-hook runner,
+	// where it holds no holder key). None: every call is refused.
+	PresentCallers []string
 	// Callers authenticates the store's internal callers. Nil means the forwarded client certificate
 	// (meshcaller.XFCC) checked against the allow-lists above and the substitution routes' callers;
 	// tests inject their own.
@@ -94,6 +97,9 @@ func (c Config) Validate() error {
 	}
 	if _, err := meshcaller.NewXFCC(c.AcquireCallers); err != nil {
 		return errors.New("the acquire callers must be spiffe:// IDs")
+	}
+	if _, err := meshcaller.NewXFCC(c.PresentCallers); err != nil {
+		return errors.New("the present callers must be spiffe:// IDs")
 	}
 	if c.Acquisition != nil && c.OpenBao == nil {
 		return errors.New("substitution needs the key-value store's token")

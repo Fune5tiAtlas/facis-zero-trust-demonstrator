@@ -29,12 +29,11 @@ type presentBody struct {
 
 // handlePresent presents the named route's credential to the verification service for the caller's
 // challenge and returns the signed outcome, verified or not, for the caller to check: nothing is
-// acquired, activated or retired. It admits the callers of /internal/acquire, whose acquisitions
-// present the same credential; the scenario-hook runner has no holder key where the credential is
+// acquired, activated or retired. It admits its own list of callers: the scenario-hook runner has no holder key where the credential is
 // bound to the organisational wallet's.
 func (s *Server) handlePresent(w http.ResponseWriter, r *http.Request) {
 	c, err := s.callers.Authenticate(r)
-	if err != nil || !slices.Contains(s.cfg.AcquireCallers, c.SPIFFEID) {
+	if err != nil || !slices.Contains(s.cfg.PresentCallers, c.SPIFFEID) {
 		s.refuse(w, r, http.StatusForbidden, "TOK-CALLER-DENIED")
 		return
 	}
