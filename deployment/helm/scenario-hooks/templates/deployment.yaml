@@ -67,7 +67,12 @@ spec:
             - {name: SCENARIO_HOOKS_STATUS_LIST_NAME, value: {{ $r.statusListName | quote }}}
             - {name: SCENARIO_HOOKS_STATUS_LIST_INDEX, value: {{ $r.statusListIndex | quote }}}
             - {name: SCENARIO_HOOKS_ISSUER, value: {{ $r.issuer | quote }}}
+            {{- if eq $r.presenter "runner" }}
             - {name: SCENARIO_HOOKS_VERIFICATION_URL, value: {{ $r.verificationURL | quote }}}
+            - {name: SCENARIO_HOOKS_HOLDER_KEY_FILE, value: {{ printf "/var/run/scenario-hooks/holder/%s" $r.holderKeyKey | quote }}}
+            {{- else }}
+            - {name: SCENARIO_HOOKS_PRESENTER, value: {{ $r.presenter | quote }}}
+            {{- end }}
             - {name: SCENARIO_HOOKS_TOKEN_STORE_URL, value: {{ $r.tokenStoreURL | quote }}}
             {{- with $r.rotationURL }}
             - {name: SCENARIO_HOOKS_ROTATION_URL, value: {{ . | quote }}}
@@ -76,7 +81,6 @@ spec:
             - {name: SCENARIO_HOOKS_ISSUER_KEYS_FILE, value: {{ printf "/var/run/scenario-hooks/trust/%s" $r.issuerKeysKey | quote }}}
             - {name: SCENARIO_HOOKS_OUTCOME_KEYS_FILE, value: {{ printf "/var/run/scenario-hooks/trust/%s" $r.outcomeKeysKey | quote }}}
             - {name: SCENARIO_HOOKS_HOLDER_CREDENTIAL_FILE, value: {{ printf "/var/run/scenario-hooks/holder/%s" $r.credentialKey | quote }}}
-            - {name: SCENARIO_HOOKS_HOLDER_KEY_FILE, value: {{ printf "/var/run/scenario-hooks/holder/%s" $r.holderKeyKey | quote }}}
             {{- end }}
           volumeMounts:
             - {name: bearer, mountPath: /var/run/scenario-hooks/bearer, readOnly: true}
@@ -125,4 +129,8 @@ spec:
           secret:
             secretName: {{ .Values.revocation.holderSecret | quote }}
             defaultMode: 0440
+            {{- if ne .Values.revocation.presenter "runner" }}
+            # The credential alone, whatever else the Secret holds.
+            items: [{key: {{ .Values.revocation.credentialKey | quote }}, path: {{ .Values.revocation.credentialKey | quote }}}]
+            {{- end }}
         {{- end }}

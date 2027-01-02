@@ -72,6 +72,33 @@ type outcomeSource interface {
 	Outcome(ctx context.Context, ch connectorclient.Challenge) (string, error)
 }
 
+// Who presents the seeded credential in the probe (--presenter).
+const (
+	presenterRunner = "runner"      // this program, with the holder key file
+	presenterStore  = "token-store" // the token store, where the key is the organisational wallet's
+	// probeClientID is the client of the probe's outcome; the token store fixes the same one.
+	probeClientID = "scenario-hooks-probe"
+)
+
+// storePresenter has the token store present the route's credential for the challenge: the runner,
+// which has a public listener, then holds no key and may ask none to sign. The outcome it returns is
+// checked as one the runner presented for.
+type storePresenter struct {
+	client            *http.Client
+	tokenStore, route string
+}
+
+func (p storePresenter) Outcome(ctx context.Context, ch connectorclient.Challenge) (string, error) {
+	body, _ := json.Marshal(map[string]string{"route": p.route, "challenge": ch.Value, "audience": ch.Audience})
+	var out struct {
+		Outcome string `json:"outcome"`
+	}
+	if e := (steps{client: p.client}).send(ctx, http.MethodPost, p.tokenStore+"/internal/present", "application/json", body, &out); e != nil {
+		return "", e
+	}
+	return out.Outcome, nil
+}
+
 // statusURI is the canonical URI of the list: the one the credential names and the verifier fetches.
 func (r *revocation) statusURI() string {
 	return r.statusBase + "/lists/" + r.listName + ".jwt"
@@ -209,10 +236,14 @@ func (s steps) verifyRevocation(ctx context.Context) (any, *stepError) {
 		return nil, fail(http.StatusBadGateway, codeFailed, "%v", err)
 	}
 	now := r.now()
-	ch := connectorclient.Challenge{Value: r.newChallenge(), ClientID: "scenario-hooks-probe",
+	ch := connectorclient.Challenge{Value: r.newChallenge(), ClientID: probeClientID,
 		Audience: r.probeAudience, ExpiresAt: now.Add(60 * time.Second)}
 	compact, err := r.verifier.Outcome(ctx, ch)
 	if err != nil {
+		var e *stepError
+		if errors.As(err, &e) {
+			return nil, e
+		}
 		return nil, fail(http.StatusBadGateway, codeFailed, "verification service: %s", verificationclient.Stage(err))
 	}
 	_, err = if03.Verify(compact, r.outcomeKeys, if03.Expect{ClientID: ch.ClientID, Challenge: ch.Value, Audience: ch.Audience}, r.now())

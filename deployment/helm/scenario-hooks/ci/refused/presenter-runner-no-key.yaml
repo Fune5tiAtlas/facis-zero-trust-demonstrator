@@ -1,0 +1,14 @@
+# expect: must name keys of holderSecret
+revocation:
+  presenter: runner
+  profile: participant-reader
+  route: participant-reader
+  statusListURL: http://status-list.ztd-mgmt.svc.cluster.local:8080
+  statusListName: participant
+  issuer: https://issuer.facis.invalid
+  verificationURL: http://verification-service.ztd-mgmt.svc.cluster.local:8080
+  tokenStoreURL: http://ztd-token-store.ztd-data.svc:8080
+  probeAudience: https://hooks.facis.invalid/probe
+  trustConfigMap: scenario-hooks-trust
+  holderSecret: seeded-credential
+  holderKeyKey: ""

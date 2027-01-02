@@ -56,8 +56,8 @@ credential:
 # tenant.transitMount and tenant.key, e.g. ocm/zone-a and wallet-zone-a), which the Job only reads
 # (the token needs read on <transitMount>/keys/<transitKey>); the Secret then carries no holder key,
 # and the token store presents with its transit holder (set its runtime.holderKeyInSecret: false
-# first). A rotation of that key reissues the credential at the next run. Not with the scenario-hook
-# runner's revocation run, which presents the credential with the holder key itself.
+# first). A rotation of that key reissues the credential at the next run. A scenario-hook runner then
+# needs revocation.presenter: token-store: it has no holder key to present with.
 holder:
   transitMount: ""
   transitKey: ""

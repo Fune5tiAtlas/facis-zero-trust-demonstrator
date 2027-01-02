@@ -1,0 +1,5 @@
+# The token store presents: a verification URL beside it is a second presenter.
+# expect: revocation.verificationURL must be empty with presenter token-store
+revocation:
+  presenter: token-store
+  verificationURL: http://verification-service.ztd-mgmt.svc.cluster.local:8080

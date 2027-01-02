@@ -45,16 +45,27 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 {{- $r := .Values.revocation -}}
-{{- $req := list "profile" "route" "statusListURL" "statusListName" "issuer" "verificationURL" "tokenStoreURL" "probeAudience" "trustConfigMap" "holderSecret" -}}
+{{- $req := list "profile" "route" "statusListURL" "statusListName" "issuer" "tokenStoreURL" "probeAudience" "trustConfigMap" "holderSecret" -}}
+{{- if eq (toString $r.presenter) "runner" -}}
+{{- $req = append $req "verificationURL" -}}
+{{- else if ne (toString $r.presenter) "token-store" -}}
+{{- fail "revocation.presenter must be runner or token-store" -}}
+{{- else if $r.verificationURL -}}
+{{- fail "revocation.verificationURL must be empty with presenter token-store: the store asks the verification service" -}}
+{{- end -}}
 {{- $given := 0 -}}
 {{- range $k := $req }}{{ if index $r $k }}{{ $given = add1 $given }}{{ end }}{{ end -}}
 {{- if and (gt $given 0) (lt $given (len $req)) -}}
 {{- fail (printf "revocation is all or none: set %s" (join ", " $req)) -}}
 {{- end -}}
+{{- if and (eq $given 0) (ne (toString $r.presenter) "runner") -}}{{ fail "revocation.presenter token-store needs the revocation values" }}{{- end -}}
 {{- if and $r.rotationURL (eq $given 0) -}}{{ fail "revocation.rotationURL needs the revocation values: the runner waits for the credential they name" }}{{- end -}}
 {{- if gt $given 0 -}}
+{{- if or (not $r.credentialKey) (and (eq $r.presenter "runner") (not $r.holderKeyKey)) -}}
+{{- fail "revocation.credentialKey, and holderKeyKey with presenter runner, must name keys of holderSecret" -}}
+{{- end -}}
 {{- range $k := list "statusListURL" "verificationURL" "tokenStoreURL" "rotationURL" -}}
-{{- if and (or (ne $k "rotationURL") $r.rotationURL) (not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$" (index $r $k | toString))) -}}
+{{- if and (or (not (has $k (list "rotationURL" "verificationURL"))) (index $r $k)) (not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$" (index $r $k | toString))) -}}
 {{- fail (printf "revocation.%s must be http(s)://host[:port] of the zone's service" $k) -}}
 {{- end -}}
 {{- end -}}

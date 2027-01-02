@@ -40,6 +40,10 @@ revocation:
   issuer: ""             # the seeded credential's issuer, as the status list's iss
   verificationURL: ""    # e.g. http://verification-service.ztd-mgmt.svc.cluster.local:8080
   tokenStoreURL: ""      # e.g. http://ztd-token-store.ztd-data.svc:8080
+  # Who presents the credential in the probe (verify-revocation): "runner", with the holder key of
+  # holderSecret, or "token-store", where the credential is bound to the organisational wallet's key,
+  # which never leaves OpenBao. Then verificationURL stays empty and no holder key is mounted.
+  presenter: runner
   probeAudience: ""      # absolute URL, the audience of the probe's challenge
   # Optional: the seed-credential release's rotation endpoint, e.g.
   # http://seed-credential.ztd-mgmt.svc.cluster.local:8080; without it rotate-credential answers 503.

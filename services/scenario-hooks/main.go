@@ -59,6 +59,8 @@ revocation (all or none; without them the status, retire, verify and acquire ste
   --verification-url URL     the verification service
   --outcome-keys-file PATH   the verification service's outcome key, if03 trust-set JSON
   --holder-credential-file P the seeded credential (the token store's holder Secret)
+  --presenter WHO            who presents it in the probe: runner (default) or token-store, which needs
+                             neither --verification-url nor --holder-key-file and refuses both
   --holder-key-file PATH     its holder key
   --probe-audience URL       audience of the revocation probe's challenge
   --token-store-url URL      the token store's API
@@ -78,7 +80,7 @@ type options struct {
 
 type revocationOptions struct {
 	profile, statusURL, listName, issuer, issuerKeysFile, verificationURL, outcomeKeysFile string
-	credentialFile, holderKeyFile, probeAudience, tokenStoreURL, route                     string
+	credentialFile, holderKeyFile, probeAudience, tokenStoreURL, route, presenter          string
 	listIndex                                                                              int
 }
 
@@ -89,8 +91,15 @@ func (r revocationOptions) set() bool {
 }
 
 func (r revocationOptions) complete() bool {
-	for _, v := range []string{r.profile, r.statusURL, r.listName, r.issuer, r.issuerKeysFile, r.verificationURL,
-		r.outcomeKeysFile, r.credentialFile, r.holderKeyFile, r.probeAudience, r.tokenStoreURL, r.route} {
+	own := r.verificationURL != "" && r.holderKeyFile != ""
+	if r.presenter == presenterStore {
+		own = r.verificationURL+r.holderKeyFile == ""
+	}
+	if !own {
+		return false
+	}
+	for _, v := range []string{r.profile, r.statusURL, r.listName, r.issuer, r.issuerKeysFile,
+		r.outcomeKeysFile, r.credentialFile, r.probeAudience, r.tokenStoreURL, r.route} {
 		if v == "" {
 			return false
 		}
@@ -157,6 +166,7 @@ func parse(args []string, env func(string) string, stderr io.Writer) (options, e
 	} {
 		fs.StringVar(f.dst, f.name, def(f.name, ""), "")
 	}
+	fs.StringVar(&o.rev.presenter, "presenter", def("presenter", presenterRunner), "")
 	if err := fs.Parse(args); err != nil {
 		return o, err
 	}
@@ -174,8 +184,14 @@ func parse(args []string, env func(string) string, stderr io.Writer) (options, e
 			return o, errors.New("--status-list-index must be a non-negative integer")
 		}
 	}
+	if o.rev.presenter != presenterRunner && o.rev.presenter != presenterStore {
+		return o, errors.New("--presenter must be runner or token-store")
+	}
+	if o.rev.presenter == presenterStore && !o.rev.set() {
+		return o, errors.New("--presenter token-store needs the revocation flags")
+	}
 	if o.rev.set() && !o.rev.complete() {
-		return o, errors.New("the revocation flags are all or none: --profile, --status-list-url, --status-list-name, --status-list-index, --issuer, --issuer-keys-file, --verification-url, --outcome-keys-file, --holder-credential-file, --holder-key-file, --probe-audience, --token-store-url, --route")
+		return o, errors.New("the revocation flags are all or none: --profile, --status-list-url, --status-list-name, --status-list-index, --issuer, --issuer-keys-file, --verification-url, --outcome-keys-file, --holder-credential-file, --holder-key-file, --probe-audience, --token-store-url, --route (with --presenter token-store: without --verification-url and --holder-key-file)")
 	}
 	if o.rotationURL != "" && !o.rev.set() {
 		return o, errors.New("--rotation-url needs the revocation flags: the runner checks the new credential against them")
@@ -293,12 +309,16 @@ func newRevocation(o revocationOptions, client *http.Client) (*revocation, error
 	if err != nil {
 		return nil, err
 	}
+	tokenStore := strings.TrimRight(o.tokenStoreURL, "/")
+	var verifier outcomeSource = &verificationclient.Client{BaseURL: o.verificationURL, HTTP: client,
+		Holder: fixtureholder.Files{CredentialFile: o.credentialFile, KeyFile: o.holderKeyFile}}
+	if o.presenter == presenterStore {
+		verifier = storePresenter{client: client, tokenStore: tokenStore, route: o.route}
+	}
 	return &revocation{
 		profile: o.profile, statusBase: strings.TrimRight(o.statusURL, "/"), listName: o.listName, listIndex: o.listIndex,
 		issuer: o.issuer, issuerKeys: issuerKeys, outcomeKeys: outcomeKeys, probeAudience: o.probeAudience,
-		tokenStore: strings.TrimRight(o.tokenStoreURL, "/"), route: o.route, newChallenge: randomChallenge, now: time.Now,
-		credential: o.credentialFile,
-		verifier: &verificationclient.Client{BaseURL: o.verificationURL, HTTP: client,
-			Holder: fixtureholder.Files{CredentialFile: o.credentialFile, KeyFile: o.holderKeyFile}},
+		tokenStore: tokenStore, route: o.route, newChallenge: randomChallenge, now: time.Now,
+		credential: o.credentialFile, verifier: verifier,
 	}, nil
 }

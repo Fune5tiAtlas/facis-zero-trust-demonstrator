@@ -80,3 +80,15 @@ database ping), `--tls-cert-file`, `--tls-key-file`, `--bearer-file`, `--databas
 `--profile`, `--status-list-url`, `--status-list-name`, `--status-list-index`, `--issuer`, `--issuer-keys-file`,
 `--verification-url`, `--outcome-keys-file`, `--holder-credential-file`, `--holder-key-file`, `--probe-audience`,
 `--token-store-url`, `--route`, and optionally `--rotation-url`; the two key files are read at start. One replica.
+
+`--presenter` (chart `revocation.presenter`) says who presents the credential in `verify-revocation`:
+
+- `runner` (default, zone A): the runner, with `--holder-key-file`, to `--verification-url`.
+- `token-store` (zone B): the token store, through its `POST /internal/present`, where the credential is
+  bound to the organisational wallet's key, which never leaves OpenBao. The runner then has no holder key,
+  no right to sign and no path to the verification service; the two flags above are refused, and the chart
+  mounts the credential alone. It still sends its own fresh challenge and checks the signed outcome itself.
+
+Zone B's settings, and what each release there admits, are in
+[`deployment/helm/values/token-path/zone-b/scenario-runner`](../deployment/helm/values/token-path/zone-b/README.md#the-scenario-runner).
+They are not installed.

@@ -1,0 +1,13 @@
+# The probe presented by the token store (revocation.presenter: token-store), as on a zone whose
+# credential is bound to the organisational wallet's key: no verification URL, no holder key.
+revocation:
+  presenter: token-store
+  profile: participant-reader
+  route: report-read
+  statusListURL: http://status-list.ztd-mgmt.svc.cluster.local:8080
+  statusListName: participant
+  issuer: https://issuer.facis.invalid
+  tokenStoreURL: http://ztd-token-store.ztd-data.svc:8080
+  probeAudience: https://hooks.facis.invalid/probe
+  trustConfigMap: scenario-hooks-trust
+  holderSecret: seeded-credential
