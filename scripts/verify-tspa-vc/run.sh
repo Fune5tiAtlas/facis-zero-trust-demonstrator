@@ -135,10 +135,24 @@ docker run -d --name "$net-readonly" --network "$net" --network-alias tspa-reado
 
 # In-network calls: Keycloak's iss and TSPA's request.get.mapping are the network names.
 in_net() { docker run --rm --network "$net" "$curl_image" "$@"; }
-for _ in $(seq 1 90); do
-  in_net -fs -o /dev/null http://tspa:16003/tspa-service/api/docs 2>/dev/null && break
-  sleep 2
-done
+# wait_up NAME WHAT: the TSPA reached as NAME has started once its API document answers without an
+# HTTP error; the kind proofs use the same page as the chart's probe
+# (scripts/verify-tspa-api/values-kind.yaml). One that does not within four minutes ends the run
+# as failed, named as WHAT with the last HTTP status (000 when nothing answered in the twenty
+# seconds a try may take, none when the request could not be made): what the next steps read from
+# it would say nothing about the image.
+wait_up() {
+  local status=000 deadline
+  deadline=$(( $(date -u +%s) + 240 ))
+  while :; do
+    status=$(in_net -fs -m 20 -o /dev/null -w '%{http_code}' "http://$1:16003/tspa-service/api/docs" 2>/dev/null) && return 0
+    [ "$(date -u +%s)" -lt "$deadline" ] || break
+    sleep 2
+  done
+  fail "$2 does not serve its API document after four minutes (last HTTP status ${status:-none})"
+  exit 1
+}
+wait_up tspa "the TSPA"
 secret=$(jq -r '.clients[] | select(.clientId == "xfsctest") | .secret' "$work/realm-export.json")
 # new_token: a fresh enrolltf token in $token (the realm's tokens live a few minutes, and a
 # publication waits for the signature).
@@ -200,13 +214,6 @@ verify_wk() {
   done < "$work/didconfig.out"
   [ "$status" -eq 0 ] || grep -q '^not ok  ' "$work/didconfig.out" || fail "did-configuration $label: the verifier ended with status $status"
 }
-wait_up() {
-  for _ in $(seq 1 90); do
-    in_net -fs -o /dev/null "http://$1:16003/tspa-service/api/docs" 2>/dev/null && return 0
-    sleep 2
-  done
-  return 1
-}
 wk_path=tspa-service/.well-known/did-configuration.json
 # wk_read FILE: one read of the short-lived TSPA's document into FILE; prints the status.
 wk_read() {
@@ -222,7 +229,7 @@ verify_wk "($wk_validity)" -document "$out/did-configuration.json" -did "$out/di
   -validity "${wk_seconds}s" -issued-within 15m
 
 # Issued again while served: the short-lived one is read twice at once, then after half its period.
-wait_up tspa-short || true
+wait_up tspa-short "the TSPA with the short period"
 in_net -fs "http://tspa-short:16003/$wk_path" > "$work/wk1.json" || true
 in_net -fs "http://tspa-short:16003/$wk_path" > "$work/wk1b.json" || true
 first=$(jq -r '.linked_dids[0].issuanceDate // empty' "$work/wk1.json")
@@ -305,7 +312,7 @@ fi
 # Without a usable period none is issued, and the one the store held is gone: the TSPA is up and
 # answers 500 for this document only.
 for period in unset malformed; do
-  wait_up "tspa-$period" || true
+  wait_up "tspa-$period" "the TSPA with the period $period"
   code=$(in_net -s -o /dev/null -w '%{http_code}' "http://tspa-$period:16003/$wk_path" || true)
   docker logs "$net-$period" > "$work/$period.log" 2>&1 || true
   stored=gone
@@ -320,7 +327,7 @@ done
 # cannot be removed. It is refused all the same, on every read, while it stays in the store. (The
 # other way to the same state, a document of this start that expires on a store that became
 # read-only meanwhile, goes through the same refusal and has no case here.)
-wait_up tspa-readonly || true
+wait_up tspa-readonly "the TSPA with the read-only store"
 code=$(in_net -s -o "/dev/null" -w '%{http_code}' "http://tspa-readonly:16003/$wk_path" || true)
 again=$(in_net -s -o "/dev/null" -w '%{http_code}' "http://tspa-readonly:16003/$wk_path" || true)
 docker logs "$net-readonly" > "$work/readonly.log" 2>&1 || true
@@ -364,10 +371,7 @@ fi
 docker run -d --name "$net-nokey" --network "$net" --network-alias tspa-nokey \
   -e SPRING_APPLICATION_JSON="$(jq -c '.tspa."signing-key-file" = "/var/run/tspa/absent.jwk"
     | .request.get.mapping = "http://tspa-nokey:16003/tspa-service/tspa/v1/"' <<<"$props")" "$image" >/dev/null
-for _ in $(seq 1 90); do
-  in_net -fs -o /dev/null http://tspa-nokey:16003/tspa-service/api/docs 2>/dev/null && break
-  sleep 2
-done
+wait_up tspa-nokey "the TSPA without its key file"
 new_token
 nokey=http://tspa-nokey:16003/tspa-service/tspa/v1
 code=$(docker run --rm -i --network "$net" "$curl_image" -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $token" \

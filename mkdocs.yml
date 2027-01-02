@@ -37,6 +37,7 @@ nav:
   - Seeded credential: seed-credential.md
   - Status-list service: status-list.md
   - Demonstrator delivery:
+      - Visualisation concept: visualisation-concept.md
       - Integration checklist: ztd-integration-checklist.md
       - Operator guide: ztd-operator-guide.md
       - Demo walkthrough: ztd-demo-walkthrough.md

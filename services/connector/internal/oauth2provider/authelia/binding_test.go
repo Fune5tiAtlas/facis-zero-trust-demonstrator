@@ -100,6 +100,7 @@ func TestBinding_TokenRequestCannotSetTheBinding(t *testing.T) {
 	if _, claims := registeredToken(t, h, bound, oauth2provider.SPIFFEIDMember, other); string(claims[oauth2provider.SPIFFEIDMember]) != `"`+boundCaller+`"` {
 		t.Errorf("bound client's claim = %s, want %q", claims[oauth2provider.SPIFFEIDMember], boundCaller)
 	}
+	h = signedHarness(t, newTestSigner(t)) // registeredToken seeds its registrar once per database
 	if _, claims := registeredToken(t, h, participantMetadata(), oauth2provider.SPIFFEIDMember, other); claims[oauth2provider.SPIFFEIDMember] != nil {
 		t.Errorf("unbound client's token carries spiffe_id %s", claims[oauth2provider.SPIFFEIDMember])
 	}

@@ -168,8 +168,15 @@ scripts/install-zone/install.sh install
   umbrella, which takes the namespaces, the OpenBao volume and its bootstrap Secret with it; ambient:
   `zone-policy`, `ztunnel`, `istio-cni`, `istiod`, `istio-base`, then the umbrella) and
   removes the CRDs each release owned, including the ones Istio's `base` chart marks to be kept by
-  Helm. Delete the workloads in the plane namespaces first: a pod that still mounts the SPIFFE CSI
-  volume when the driver goes holds its namespace in `Terminating`.
+  Helm. Before `spire` goes, it waits until no pod is being deleted with a SPIFFE CSI volume
+  mounted, up to `STEP_TIMEOUT` in all: `helm uninstall` returns before a release's pods have ended
+  (`ztd-openbao-0` ends some seconds after its StatefulSet), and the kubelet unmounts that volume
+  through the driver `spire` carries. Pods that do not end in that time stop the run with `spire`
+  in place; run `uninstall` again once they are gone. For this wait `STEP_TIMEOUT` is whole hours,
+  minutes and seconds (`10m`, `90s`, `1h30m`); another value is refused before anything is removed.
+  A pod that is not being deleted is not waited for, so delete the workloads in the plane
+  namespaces first: a pod that still mounts the SPIFFE CSI volume when the driver goes holds its
+  namespace in `Terminating`.
 
 ## Install-time values
 
