@@ -172,9 +172,10 @@ does not judge it.
 
 Where the live zone differs from this repository:
 
-- `deployment/helm/ztd/zones/zone-b.yaml` still names the interim trust domain `zone-b.trust.invalid`; the
-  mesh runs with `zone-b.trust.facis.cloud`, which `check` reads. It also names earlier digests of the
-  sidecar (`3b8fe2fb3c11…`) and of the provider (`e54967a2433a…`).
+- On `main` at that date, `deployment/helm/ztd/zones/zone-b.yaml` named the interim trust domain
+  `zone-b.trust.invalid` and earlier digests of the sidecar (`3b8fe2fb3c11…`) and of the provider
+  (`e54967a2433a…`). The file of this tree names `zone-b.trust.facis.cloud`, with which the mesh runs and which
+  `check` reads, and the two digests of the table above.
 - `ztd-m3-b` is not created by the umbrella chart; its admission label was set on the namespace by hand.
 - The policy is synced by Argo CD from the branch `feat/admission-gitops`. The revision is in this
   repository's history; later changes under `deployment/admission` are not in force there.
