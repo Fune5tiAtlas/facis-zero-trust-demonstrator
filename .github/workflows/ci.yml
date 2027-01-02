@@ -870,6 +870,12 @@ jobs:
       - name: Refuse a forced upgrade over an unexpected conflict
         run: scripts/install-zone/check-release-conflicts_test.sh
 
+      # The installer's wait before release spire goes: a pod that is ending with a SPIFFE CSI volume
+      # mounted is waited for first, and one that does not end stops the uninstall with spire in
+      # place. Stub kubectl, helm and sleep, no cluster.
+      - name: Wait for the ending pods before the SPIFFE CSI driver goes
+        run: scripts/install-zone/uninstall-wait_test.sh
+
       # The umbrella's admission release, rendered the way the zone installer installs it: the kind
       # zone with admission.install and the provider settings of ci/admission-values.yaml. Release
       # gatekeeper must carry Gatekeeper with both webhooks scoped by the ztd-webhook-scope
