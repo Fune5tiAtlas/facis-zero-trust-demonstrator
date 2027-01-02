@@ -172,9 +172,9 @@ They are applied in the runner's own window, after the install above.
 | `application-reset.yaml` | `ztd-participant` and `ztd-resource` | `POST /reset` for the runner alone, and its `GET /state` (the gateways keep theirs on the Participant) |
 | `rules.yaml` | `kubectl apply` | the hand-made rules of the slice: the two gateways kept off `/reset`, the runner's `POST /demo`, its database |
 
-- **The gateways and `/reset`.** The live rules of `ztd-edge` and `ztd-edge-channel` admit every path of the
-  Participant, and ALLOW rules add up, so `resetCallers` alone does not close it: `rules.yaml` takes
-  `/reset` from both, and the gateway chart (`connector-gateway`, ingress role) answers it 403 itself. The
+- **The gateways and `/reset`.** ALLOW rules add up, so `resetCallers` alone does not close `/reset` where
+  another rule admits every path: `rules.yaml` takes it from both gateways (those two rules are in force
+  since 2 January 2027, the others are not applied), and the gateway chart (`connector-gateway`, ingress role) answers it 403 itself. The
   second needs an upgrade of both gateway releases.
 - **The route.** The journey reads its report on `report-read`, whose outcomes are still the fixture
   signer's. Until that route presents the seeded credential, as step 9 does for `report-summary`, the
