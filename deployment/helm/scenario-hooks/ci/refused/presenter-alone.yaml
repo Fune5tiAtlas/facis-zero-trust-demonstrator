@@ -1,0 +1,3 @@
+# expect: revocation.presenter token-store needs the revocation values
+revocation:
+  presenter: token-store

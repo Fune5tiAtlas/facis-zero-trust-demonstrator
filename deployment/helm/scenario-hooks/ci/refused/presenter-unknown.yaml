@@ -1,0 +1,3 @@
+# expect: revocation.presenter must be runner or token-store
+revocation:
+  presenter: wallet
