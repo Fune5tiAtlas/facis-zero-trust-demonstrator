@@ -780,9 +780,11 @@ signed policy package through its policy puller, and its parent Application foll
 `40965cd1`, no longer `feat/admission-gitops` ([record](../evidences/zt-12-2026-12-18/README.md)). Three cases:
 
 - As written, the command is refused on zone A and changes nothing.
-- With `POLICY_REPOSITORY` and `PULLER_IMAGE` added and `REVISION=feat/admission-gitops` kept, it is not
-  refused, and that is worse: the chart at that branch (`1c9eea7c`) does not know the package, so the zone's
-  policy goes back to Git before the installer's last check fails.
+- With `POLICY_REPOSITORY` and `PULLER_IMAGE` added, `REVISION=feat/admission-gitops` kept and the fork as
+  `REPO_URL`, it is not refused, and that is worse: the chart at that branch (`1c9eea7c`) does not know the
+  package, so the zone's policy goes back to Git before the installer's last check fails. This needs the
+  fork's URL: the command above that reads `<fork URL>` now returns the upstream repository on zone A, where
+  that branch does not exist.
 - To stay on the package, `REPO_URL` and `REVISION` are the ones the parent Application has
   (`.spec.source.repoURL` and `.spec.source.targetRevision`, read as for `<fork URL>` above),
   `POLICY_REPOSITORY` is its `.spec.source.helm.valuesObject.package.repository`, and `PULLER_IMAGE` is the
