@@ -108,12 +108,24 @@ session is a grant of the role `cluster-admin`, approved by someone else, valid 
   grant bounds the cluster session. The temporary administrator lasts until that closing runs. The
   closing disables the username it is given, so when the chart's `admin.usernameKey` takes the import's
   username from a Secret, that username must be the bootstrap administrator's.
-- **Break-glass.** Recovery without the runner uses `super-admin.conf` from the node: recreate the binding
+- **Break-glass.** It may be used only when no grant can be: the runner is down or cannot be reached,
+  no approver can sign, or Keycloak cannot log anyone in, and the platform cannot wait for that to be
+  repaired. Whoever uses it records who, when, why and what was changed, and closes again the same day.
+  Nothing enforces this. Recovery without the runner uses `super-admin.conf` from the node: recreate the binding
   (`kubectl create clusterrolebinding kubeadm:cluster-admins --clusterrole cluster-admin --group
   kubeadm:cluster-admins`) and close again when done.
 - **Managed clusters.** On OSC/IONOS the provider issues the administrator kubeconfig, and the provider
   keeps it as its own break-glass. The closing does not apply there, and the demonstrator's zones are not
   closed by this change.
+
+## The limits in short
+
+- **A token can outlive its grant.** With the runner stopped, a `cluster-admin` token keeps working after a
+  revocation or the end of a short grant: until the grant's end or 10 minutes from the token's issue,
+  whichever is later. A grant lasts at most 8 h, so that is the longest. With the runner up it stops
+  within seconds.
+- **Changes remain.** The end of a grant removes the access, not what was done with it.
+- **Emergency access exists outside the runner**, for the cases listed under break-glass above.
 
 ## What it does not cover
 
@@ -175,7 +187,10 @@ self-approved grant, another caller's grant, and a `cluster-operator` or `user-a
 credential runs an administrative change during the grant. After the grant ends, and after it is
 revoked, the same credential is rejected by the API server, and the grant itself is refused.
 `verify.sh` then shows that the realm import is refused with its credential, also after a Keycloak
-restart. `services/accessrunner` has unit tests of the grant
+restart. Last, it runs both recoveries from that closed state: the break-glass kubeconfig recreates the
+binding, `kc.sh bootstrap-admin user` creates a temporary administrator with Keycloak stopped, the import
+succeeds with it, and the closing is run again, after which that administrator and the administrator
+kubeconfig are refused. `services/accessrunner` has unit tests of the grant
 and caller-token rules, the revocation list's format, the key set's expiry, the bounds on grant times
 and the time check just before an operation starts.
 

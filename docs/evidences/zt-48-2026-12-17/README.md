@@ -77,5 +77,5 @@ caller token, a grant or an issued credential.
   the runner stopped a token outlives a shorter or revoked grant until it expires.
 - The Keycloak recovery administrator used for a re-import lasts until the closing is run again; the
   procedure requires it but nothing enforces it.
-- Keycloak recovery (`kc.sh bootstrap-admin`) and Kubernetes break-glass recovery are documented but
-  were not exercised.
+- Keycloak recovery (`kc.sh bootstrap-admin`) and Kubernetes break-glass recovery were not exercised in
+  this run. They were on [1 January 2027](../access-recovery-kind-2027-01-01/README.md).
