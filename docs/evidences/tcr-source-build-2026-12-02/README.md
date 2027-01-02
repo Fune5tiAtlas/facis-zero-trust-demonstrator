@@ -1,7 +1,7 @@
 # Trust Content Resolver built from source, scanned and proven on kind: 2 Dec 2026
 
 The TCR image [deployment/docker/tcr](../../../deployment/docker/tcr/Dockerfile) replaces upstream's
-published 1.0.5 image, whose scan ([tcr-kind-2026-12-02](../tcr-kind-2026-12-02/README.md)) was not
+published 1.0.5 image, whose scan (2 Dec 2026, on kind; its record is not in this repository) was not
 accepted. The chart [deployment/helm/tcr](../../../deployment/helm/tcr/README.md) now runs this image
 alone: the uport `did:web` driver container is gone.
 
@@ -110,7 +110,7 @@ What the exclusion gives up is upstream's check that `resolveVC` reads the trust
 three stored credentials and, for one of them, that its signature verifies: a check that needs no
 network when the classes run in the passing order. Keeping it would take a fixed class order or a
 change to upstream's test or to its loader wiring; neither is made here. Resolution through this TCR
-against the project's own TSPA is what `zone-read.sh` shows on the zones
+against the project's own TSPA is checked on the zones themselves
 ([TRAIN resolution](../../train-resolve.md)). The table at the top of this section stays as run on
 2 Dec; since this change the image build runs 12 service tests, not 15.
 

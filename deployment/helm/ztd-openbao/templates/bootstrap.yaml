@@ -103,7 +103,7 @@ no sidecar) under the Cilium lane below. The native sidecar exits with the boots
 {{- $_ := set $authFiles "config.json" (toJson (dict "kubernetes_host" "https://kubernetes.default.svc")) }}
 {{- range $auth.roles }}
 {{- $_ := set $authFiles (printf "policy-%s.json" .name) (toJson (dict "policy" .policy)) }}
-{{- $_ := set $authFiles (printf "role-%s.json" .name) (toJson (dict "bound_service_account_names" (list .serviceAccount) "bound_service_account_namespaces" (list .namespace) "audience" .audience "token_ttl" .ttl "token_max_ttl" .ttl "token_policies" (list .name))) }}
+{{- $_ := set $authFiles (printf "role-%s.json" .name) (toJson (dict "bound_service_account_names" (.serviceAccounts | default (list .serviceAccount)) "bound_service_account_namespaces" (list .namespace) "audience" .audience "token_ttl" .ttl "token_max_ttl" .ttl "token_policies" (list .name))) }}
 {{- end }}
 {{- /* the type is stated, not left to the server's default: ECDSA P-256, not exportable */}}
 {{- range $auth.signingKeys }}

@@ -35,13 +35,11 @@ names and what the verification service's `statusPrefixes` admits.
   `status-list issuer-key` prints `{"<issuer>": {"keys": [<JWK>]}}` for the verifier's issuer-keys file.
 - With `openbao.headerJWK: true` (`--header-jwk true`) each list's JWT header also carries the public key
   as a `jwk` beside the `kid`, read once from OpenBao and kept: the W-Stack's sd-jwt-service takes the key
-  from the header only ([W-Stack second check](verification-service.md#w-stack-second-check)). Set it as
-  the seed credential's `openbao.headerJWK`; the zone file's `demonstrator.headerJWK` sets both. The
+  from the header only. That wallet check is not in this repository yet. The
   W-Stack's sd-jwt-service is then a reader too: its identity,
   `<trustDomain>/ns/<namespace>/sa/<wallet release>-sdjwt`, goes in `readers`, its pods in
   `networkPolicy.ingressFrom` (labels `app.kubernetes.io/name: ocm-wallet`,
-  `app.kubernetes.io/instance: <wallet release>`, `app.kubernetes.io/component: sdjwt`), and the wallet
-  release's `presentationVerify.statusListEgress` opens its egress to the list.
+  `app.kubernetes.io/instance: <wallet release>`, `app.kubernetes.io/component: sdjwt`).
 - Each list's entries are kept in OpenBao KV v2 at `status-list/<name>` and written check-and-set, so
   replicas and restarts agree. A write is acknowledged only after OpenBao accepted it.
 - `status-list init --list NAME --size N` creates a list's state, every entry 0, with a create-only write;
@@ -69,7 +67,8 @@ command; the same settings as the [verification service](verification-service.md
 `openbao.auth.method: token` (the default) mounts the token from `openbao.existingSecret`; `kubernetes`
 with `openbao.auth.role` mounts a token for `openbao.auth.audience` instead, and no Secret. The init Job
 runs as its own account, so the role admits both: `<serviceAccount.name>` and `<serviceAccount.name>-init`.
-Both zone files use `kubernetes` with the role `ztd-status-list`: an OpenBao token would be stored and
+The zones are to use `kubernetes` with the role `ztd-status-list`
+(`deployment/zone-{a,b}/openbao-status-list.hcl`); their zone files do not install the service yet: an OpenBao token would be stored and
 would expire ([Secrets, Kubernetes auth](secrets.md#kubernetes-auth)).
 
 ## Setting an entry by hand
@@ -77,8 +76,8 @@ would expire ([Secrets, Kubernetes auth](secrets.md#kubernetes-auth)).
 Zone B runs no scenario-hook runner. Its list has one writer, the ServiceAccount
 `ztd-mgmt/status-list-writer`, used by a Job that sets one entry and ends
 (`deployment/zone-b/status-list-writer/`): nothing listens, and nothing runs between uses. The account is
-created once, in the window that installs the list; then, for each change, with the entry's index (the
-seeded credential's is `demonstrator.statusList.index`, 0) and `1` to revoke or `0` to reinstate:
+created once, in the window that installs the list; then, for each change, with the entry's index (0 for
+the seeded credential) and `1` to revoke or `0` to reinstate:
 
 ```bash
 CTX=<zone B's context>

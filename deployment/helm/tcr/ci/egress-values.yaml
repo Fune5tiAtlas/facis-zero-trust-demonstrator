@@ -1,0 +1,5 @@
+# Egress held to named hosts, one of them served from the same cluster.
+egress:
+  httpsHosts: [did.example.org, trust-list.example.org]
+  endpoints:
+    - {namespace: trust-list, podSelector: {app.kubernetes.io/name: trust-list}, port: 8443}

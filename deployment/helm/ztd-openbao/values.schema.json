@@ -108,11 +108,13 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "namespace", "serviceAccount", "audience", "ttl", "policy"],
+            "required": ["name", "namespace", "audience", "ttl", "policy"],
+            "oneOf": [{ "required": ["serviceAccount"] }, { "required": ["serviceAccounts"] }],
             "properties": {
               "name": { "$ref": "#/$defs/name", "description": "The role's and its policy's name." },
               "namespace": { "$ref": "#/$defs/name", "description": "The only namespace the role admits." },
               "serviceAccount": { "$ref": "#/$defs/name", "description": "The only ServiceAccount the role admits." },
+              "serviceAccounts": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/name" }, "description": "In place of serviceAccount: the only ServiceAccounts the role admits, for a program whose pods run as more than one." },
               "audience": { "type": "string", "pattern": "^[A-Za-z0-9._:/-]+$", "description": "The audience the projected token must carry." },
               "ttl": { "type": "string", "pattern": "^[1-9][0-9]*[smh]$", "description": "token_ttl and token_max_ttl of the issued token." },
               "policy": { "type": "string", "minLength": 1, "description": "The role's ACL policy (HCL), least privilege." }
