@@ -8,7 +8,13 @@
 # new releases are installed from the values `scripts/install-zone/install.sh render` writes for a kind
 # copy of zone A's file, with this run's images, Secrets and trust domain over them.
 #
-#   scripts/verify-scenario-hooks/verify.sh [--out DIR]   default .dev/scenario-hooks (git-ignored)
+#   scripts/verify-scenario-hooks/verify.sh [--zone a|b] [--out DIR]   default zone a, .dev/scenario-hooks (git-ignored)
+#
+# --zone b lays the same services out like zone B: trust domain zone-b.trust.facis.cloud, the token
+# circuit and the runner in ztd-m3-b, the credential bound to a transit key that never leaves OpenBao,
+# so the token store presents it for the runner, and the runner's settings of
+# deployment/helm/values/token-path/zone-b/scenario-runner over the zone file. The W-Stack check of that
+# zone is not part of it (scripts/verify-wallet-presentation), nor is the guard.
 #
 # Five groups, each line PASS or FAIL in verdict.txt; a FAIL fails the script:
 #   1 revoke   read-status 0, publish-status 1, read-status 1, the real cache wait, retire, the probe
@@ -34,13 +40,19 @@ cd "$root"
 # shellcheck source=scripts/tools/pins.env disable=SC1091
 . scripts/tools/pins.env
 
-out=.dev/scenario-hooks
+out="" zone=a
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) out="$2"; shift 2 ;;
+    --zone) zone="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+case "$zone" in
+  a) out=${out:-.dev/scenario-hooks} ;;
+  b) out=${out:-.dev/scenario-hooks-zone-b} ;;
+  *) echo "--zone must be a or b" >&2; exit 2 ;;
+esac
 for tool in docker go helm kind kubectl curl jq openssl python3; do
   command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 2; }
 done
@@ -77,6 +89,23 @@ status_uri=http://status-list.$mgmt.svc.cluster.local:8080/lists/participant.jwt
 # loopback, which its sidecar does not intercept. The documentation range below is the one source the
 # chart admits on the public port, so no in-cluster caller of that port is in it.
 source_range=203.0.113.10/32
+holder_secret=ztd-token-store-credentials   # where the seed writes the credential
+store_key=ztd-token-store
+store_kv=ztd/token-store/upstream
+if [ "$zone" = b ]; then
+  td=zone-b.trust.facis.cloud
+  data=ztd-m3-b
+  connector_url=http://ztd-connector.$data.svc:8080
+  register_url=$connector_url/oauth2/register
+  token_url=$connector_url/oauth2/token
+  route=report-read
+  holder_secret=seeded-credential
+  store_key=ztd-m3-zone-b-store
+  store_kv=ztd/m3/zone-b/upstream
+  wallet_mount=ocm/zone-b
+  wallet_key=wallet-zone-b
+  runner_values=deployment/helm/values/token-path/zone-b/scenario-runner
+fi
 images=(connector token-store participant protected-resource verification-service status-list seed-credential scenario-hooks)
 work="$(mktemp -d)"
 export KUBECONFIG="$work/kubeconfig"
@@ -158,10 +187,10 @@ bao() { # bao ARGS...: the OpenBao CLI in its pod with the root token
   { printf '%s\n' "$bao_root"; cat; } | kubectl -n "$mgmt" exec -i deploy/openbao -c openbao -- \
     sh -c 'IFS= read -r BAO_TOKEN; export BAO_TOKEN BAO_ADDR=http://127.0.0.1:8200; exec bao "$@"' sh "$@"
 }
-# scoped_token NAME: writes policy ztd-NAME from deployment/zone-a/openbao-NAME.hcl and prints a periodic
-# orphan token holding only that policy, as the OpenBao owner issues it on zone A.
+# scoped_token NAME: writes policy ztd-NAME from deployment/zone-<zone>/openbao-NAME.hcl and prints a periodic
+# orphan token holding only that policy.
 scoped_token() {
-  bao policy write "ztd-$1" - < "deployment/zone-a/openbao-$1.hcl" >/dev/null || return 1
+  bao policy write "ztd-$1" - < "deployment/zone-$zone/openbao-$1.hcl" >/dev/null || return 1
   bao token create -orphan -no-default-policy -policy="ztd-$1" -period=768h -format=json </dev/null | jq -r .auth.client_token
 }
 # caps TOKEN PATH: the token's capabilities on PATH, sorted, comma-separated ("deny" when none).
@@ -219,7 +248,7 @@ fi
 tar -xzf "$archive" -C "$work" "istio-$istio_version/manifests/charts"
 charts="$work/istio-$istio_version/manifests/charts"
 helm install istio-base "$charts/base" -n istio-system --create-namespace --wait >/dev/null
-helm install istiod "$charts/istio-control/istio-discovery" -n istio-system --set meshConfig.accessLogFile=/dev/stdout \
+helm install istiod "$charts/istio-control/istio-discovery" -n istio-system --set meshConfig.trustDomain=$td --set meshConfig.accessLogFile=/dev/stdout \
   --set meshConfig.accessLogEncoding=JSON --wait --timeout 5m >/dev/null
 helm template zone-policy deployment/helm/zone-policy -n istio-system --set trustDomain=$td \
   --show-only templates/envoyfilter-xfcc-sanitize.yaml | kubectl apply -n istio-system -f - >/dev/null
@@ -263,7 +292,9 @@ EOF
 # postgres NAME LABEL [CLAIM]: with CLAIM the data lives on that PersistentVolumeClaim, so the
 # database is stopped and brought back, not wiped, when the Deployment is scaled to zero and back.
 postgres() {
-  local pgdata="" mounts="" volumes=""
+  local pgdata="" mounts="" volumes="" pg_mesh='sidecar.istio.io/inject: "false"'
+  # On zone B the slice's database is in the mesh, so its callers' rule is exercised.
+  [ "$zone" = a ] || [ "$1" != ztd-postgres ] || pg_mesh='sidecar.istio.io/nativeSidecar: "true"'
   if [ -n "${3-}" ]; then
     cat <<EOF
 apiVersion: v1
@@ -285,7 +316,7 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: $2}
-      annotations: {sidecar.istio.io/inject: "false"}
+      annotations: {$pg_mesh}
     spec:
       containers:
         - name: postgres
@@ -306,6 +337,8 @@ EOF
   pod_spec operator operator operator
   pod_spec intruder intruder intruder
   postgres ztd-postgres ztd-postgres
+  # Zone B's two gateways, by their accounts and labels: callers of the Participant.
+  [ "$zone" = a ] || { pod_spec ztd-edge ztd-edge ztd-edge; pod_spec ztd-edge-channel ztd-edge-channel ztd-edge-channel; }
 } > "$work/data.yaml"
 {
   # The verifier's PostgreSQL is stopped in group 5 and must come back with its database and table.
@@ -358,12 +391,59 @@ kubectl -n "$mgmt" exec deploy/verification-postgres -c postgres -- psql -U post
 bao secrets enable transit </dev/null >/dev/null
 bao write -f transit/keys/connector type=ecdsa-p256 </dev/null >/dev/null
 bao write -f transit/keys/demonstrator-issuer type=ecdsa-p256 </dev/null >/dev/null   # as the zone's signingKeys do
+if [ "$zone" = b ]; then
+  kubectl -n "$data" wait --for=condition=Ready pod/ztd-edge pod/ztd-edge-channel --timeout=300s >/dev/null
+  bao secrets enable -path="$wallet_mount" transit </dev/null >/dev/null
+  bao write -f "$wallet_mount/keys/$wallet_key" type=ecdsa-p256 </dev/null >/dev/null
+  bao write -f "transit/keys/$store_key" type=ecdsa-p256 </dev/null >/dev/null   # the store may not create it
+  bao write -f transit/keys/verification-service-outcome type=ecdsa-p256 </dev/null >/dev/null   # nor the verifier its own
+  # What the zone has beside the charts' own policies: the management plane's lane within itself, and
+  # the slice's database open to its services. The database's leaves the runner out, so only the
+  # runner's own rule (rules.yaml) lets it in; the operator is this run's caller that the mesh refuses.
+  kubectl apply -f - <<EOF >/dev/null
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: status-list-plane, namespace: $mgmt}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: status-list}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {}}, {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $data}}, podSelector: {matchLabels: {app.kubernetes.io/name: operator}}}]
+  egress: [{to: [{podSelector: {}}]}, {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: istio-system}}}]}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: ztd-postgres, namespace: $data}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: ztd-postgres}}
+  policyTypes: [Ingress]
+  ingress: [{from: [{podSelector: {matchExpressions: [{key: app.kubernetes.io/name, operator: NotIn, values: [scenario-hooks]}]}}]}]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: ztd-postgres-identities, namespace: $data}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: ztd-postgres}}
+  action: ALLOW
+  rules: [{from: [{source: {notPrincipals: ["$td/ns/$data/sa/scenario-hooks"]}}], to: [{operation: {ports: ["5432"]}}]}]
+EOF
+fi
 pass "PostgreSQL in $data and in $mgmt, OpenBao (dev) in $mgmt with transit"
 
-step "The four releases' values, as the zone installer renders them for a kind copy of zone A"
-python3 - deployment/helm/ztd/zones/zone-a.yaml "$work/zone.yaml" "$td" "$issuer" "$source_range" <<'PY'
+step "The four releases' values, as the zone installer renders them for a kind copy of zone ${zone^^}"
+python3 - "deployment/helm/ztd/zones/zone-$zone.yaml" "$work/zone.yaml" "$td" "$issuer" "$source_range" ${runner_values:+"$runner_values/zone-values.yaml"} <<'PY'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
+if len(sys.argv) > 6:  # zone B: the runner's settings over the zone file, as ZONE_VALUES_EXTRA layers them
+    def merge(base, over):
+        for k, v in over.items():
+            if isinstance(v, dict) and isinstance(base.get(k), dict):
+                merge(base[k], v)
+            else:
+                base[k] = v
+    merge(d, yaml.safe_load(open(sys.argv[6])))
+    for k in ("wstack", "networkPolicy"):  # the wallet's signer is not installed here
+        d["verificationService"]["values"].pop(k)
 d["zone"]["trustDomain"] = sys.argv[3]
 d["demonstrator"]["issuer"] = sys.argv[4]
 for b in ("statusList", "verificationService", "seedCredential", "scenarioHooks"):
@@ -371,7 +451,7 @@ for b in ("statusList", "verificationService", "seedCredential", "scenarioHooks"
     d[b]["values"]["image"]["digest"] = "sha256:" + "0" * 64
 d["scenarioHooks"]["values"]["service"]["sourceRanges"] = [sys.argv[5]]
 # The kind OpenBao is a dev server without Kubernetes auth: the three services take scoped tokens of
-# zone A's policies (deployment/zone-a/openbao-*.hcl) in place of its roles.
+# the zone's policies (deployment/zone-*/openbao-*.hcl) in place of its roles.
 for b, name in (("statusList", "status-list"), ("verificationService", "verification-service"), ("seedCredential", "seed-credential")):
     d[b]["values"]["openbao"] = {"existingSecret": name + "-openbao"}
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
@@ -386,13 +466,21 @@ cp "$work/zone.yaml" "$out/zone-kind.yaml"
 img() { printf -- '--set image.repository=%s/%s --set image.digest=%s' "$reg" "$1" "${digest[$1]}"; }
 id() { printf 'spiffe://%s/ns/%s/sa/%s' "$td" "$1" "$2"; }
 
+# The callers of zone A's file are in ztd-data under its own trust domain: this run's are given instead.
+# Zone B's file names them as they are here.
+status_list_callers=() verifier_callers=()
+if [ "$zone" = a ]; then
+  status_list_callers=(--set-json "writers=[\"$(id "$data" scenario-hooks)\"]"
+    --set-json "readers=[\"$(id "$mgmt" verification-service)\",\"$(id "$data" scenario-hooks)\"]")
+  verifier_callers=(--set-json "callers=[\"$(id "$data" ztd-token-store)\",\"$(id "$data" scenario-hooks)\"]")
+fi
+
 step "The status list (its init Job creates the list)"
 status_list_token=$(scoped_token status-list) && [ -n "$status_list_token" ] || { fail "OpenBao policy or token for status-list could not be issued"; exit 1; }
 kubectl -n "$mgmt" create secret generic status-list-openbao --from-literal=openbao-token="$status_list_token" >/dev/null
 # shellcheck disable=SC2046 # img splits into flags
 if helm install ztd-status-list deployment/helm/status-list -n "$mgmt" -f "$work/render/ztd-status-list.values.yaml" $(img status-list) \
-  --set-json "writers=[\"$(id "$data" scenario-hooks)\"]" \
-  --set-json "readers=[\"$(id "$mgmt" verification-service)\",\"$(id "$data" scenario-hooks)\"]" \
+  ${status_list_callers[@]+"${status_list_callers[@]}"} \
   --wait --wait-for-jobs --timeout 6m > "$out/status-list-install.txt" 2>&1; then
   pass "the status list is ready; the issuer key and the list exist"
 else
@@ -417,7 +505,7 @@ kubectl -n "$mgmt" create secret generic verification-service-openbao --from-lit
 # shellcheck disable=SC2046
 if helm install ztd-verification-service deployment/helm/verification-service -n "$mgmt" -f "$work/render/ztd-verification-service.values.yaml" \
   $(img verification-service) --set issuer="$vs_issuer" --set openbao.address="http://verification-openbao.$mgmt.svc:8200" \
-  --set-json "callers=[\"$(id "$data" ztd-token-store)\",\"$(id "$data" scenario-hooks)\"]" \
+  ${verifier_callers[@]+"${verifier_callers[@]}"} \
   --wait --timeout 5m > "$out/verification-service-install.txt" 2>&1; then
   pass "the verification service is ready (its outcome key in transit, the FIXTURE trust list loaded)"
 else
@@ -544,31 +632,45 @@ read -r route_id route_secret < <(register store-route "$upstream")
 read -r participant_id participant_secret < <(register participant "$inbound")
 pass "two clients registered: the store's route (upstream audience) and the Participant (inbound audience)"
 
-store_token=$(bao token create -policy=root -ttl=3h -format=json </dev/null | jq -r .auth.client_token)
+if [ "$zone" = a ]; then
+  store_token=$(bao token create -policy=root -ttl=3h -format=json </dev/null | jq -r .auth.client_token)
+  holder=$(jq -n '{kind: "file", credential_file: "/var/run/token-store/credentials/credential.sdjwt", key_file: "/var/run/token-store/credentials/holder-key.pem"}')
+else
+  store_token=$(scoped_token token-store) && [ -n "$store_token" ] || { fail "OpenBao policy or token for token-store could not be issued"; exit 1; }
+  holder=$(jq -n --arg m "$wallet_mount" --arg k "$wallet_key" '{kind: "transit", credential_file: "/var/run/token-store/holder/credential.sdjwt", transit_mount: $m, transit_key: $k}')
+fi
 kubectl -n "$data" create secret generic ztd-token-store-credentials --from-literal=openbao-token="$store_token" \
   --from-literal=client-secret="$route_secret" >/dev/null
 kubectl -n "$data" create secret generic token-store-database \
   --from-literal=url="postgres://postgres:verify@ztd-postgres:5432/tokenstore?sslmode=disable" >/dev/null
 jq -n --arg iss "$vs_issuer" --arg aud "$upstream" --arg url "$connector_url" --arg cid "$route_id" --arg route "$route" \
-  --arg vs "http://verification-service.$mgmt.svc.cluster.local:8080" '{signing_key: "ztd-token-store", kv_prefix: "ztd/token-store/upstream",
+  --arg key "$store_key" --arg kv "$store_kv" --argjson holder "$holder" \
+  --arg vs "http://verification-service.$mgmt.svc.cluster.local:8080" '{signing_key: $key, kv_prefix: $kv,
   trusted_issuers: [{issuer: $iss, kid: "verification-service-outcome-v1", public_key_file: "/etc/token-store/outcome.pem"}],
   routes: [{name: $route, peer_zone: "zone-b", audience: $aud, tenant: $route, connector_url: $url, client_id: $cid,
     client_secret_file: "/var/run/token-store/credentials/client-secret",
-    verification_outcomes: {url: $vs, timeout_seconds: 8, holder: {kind: "file",
-      credential_file: "/var/run/token-store/credentials/credential.sdjwt", key_file: "/var/run/token-store/credentials/holder-key.pem"}}}]}' \
+    verification_outcomes: {url: $vs, timeout_seconds: 8, holder: $holder}}]}' \
   > "$work/acquisition.json"
 kubectl -n "$data" create configmap ztd-token-store-acquisition --from-file="$work/acquisition.json" --from-file=outcome.pem="$work/outcome.pem" >/dev/null
-if [ "$(one_off keys-ensure store-database-url keys ensure)" = Succeeded ]; then pass "keys ensure created the store's signing key"; else fail "keys ensure: $(tail -3 "$out/keys-ensure.txt")"; fi
+if [ "$(one_off keys-ensure store-database-url keys ensure)" = Succeeded ]; then pass "keys ensure: the store's signing key is there"; else fail "keys ensure: $(tail -3 "$out/keys-ensure.txt")"; fi
 step "The seeded credential, issued through transit into the store's holder Secret"
 seed_token=$(scoped_token seed-credential) && [ -n "$seed_token" ] || { fail "OpenBao policy or token for seed-credential could not be issued"; exit 1; }
 kubectl -n "$mgmt" create secret generic seed-credential-openbao --from-literal=openbao-token="$seed_token" >/dev/null
-# The three tokens hold their own paths only (deployment/zone-a/openbao-*.hcl), the policies of zone A's
-# three roles (openbaoKubernetesAuth).
+# The tokens hold their own paths only (deployment/zone-*/openbao-*.hcl), the policies of the zone's roles.
 least=ok
 while read -r who tok path want; do
+  [ -n "$who" ] || continue
   got=$(caps "$tok" "$path") || { least=no; fail "least privilege: the capability query for $who on $path failed"; continue; }
   [ "$got" = "$want" ] || { least=no; fail "least privilege: $who on $path is $got, want $want"; }
 done <<EOF
+$([ "$zone" = a ] || cat <<WALLET
+seed $seed_token $wallet_mount/keys/$wallet_key read
+seed $seed_token $wallet_mount/sign/$wallet_key deny
+store $store_token $wallet_mount/sign/$wallet_key update
+store $store_token $wallet_mount/keys/$wallet_key/rotate deny
+store $store_token $wallet_mount/export/signing-key/$wallet_key deny
+WALLET
+)
 status-list $status_list_token transit/keys/demonstrator-issuer read
 status-list $status_list_token transit/keys/demonstrator-issuer/rotate deny
 status-list $status_list_token transit/sign/verification-service-outcome deny
@@ -581,30 +683,43 @@ seed $seed_token transit/keys/demonstrator-issuer read
 seed $seed_token transit/sign/demonstrator-issuer update
 seed $seed_token secret/data/status-list/participant deny
 EOF
-[ "$least" = no ] || pass "least privilege: the status list, verifier and seed tokens hold only their own transit keys and KV paths"
+[ "$least" = no ] || pass "least privilege: the tokens hold only their own transit keys and KV paths"
+seed_secret=()
+[ "$zone" = b ] || seed_secret=(--set secret.create=false --set "secret.name=$holder_secret")
 # shellcheck disable=SC2046
 if helm install ztd-seed-credential deployment/helm/seed-credential -n "$mgmt" -f "$work/render/ztd-seed-credential.values.yaml" \
-  $(img seed-credential) --set credential.jti="$jti" --set secret.create=false --set secret.name=ztd-token-store-credentials \
+  $(img seed-credential) --set credential.jti="$jti" ${seed_secret[@]+"${seed_secret[@]}"} \
   --wait --wait-for-jobs --timeout 5m > "$out/seed-credential-install.txt" 2>&1; then
-  pass "the seed Job issued the participant-reader credential into $data/ztd-token-store-credentials"
+  pass "the seed Job issued the participant-reader credential into $data/$holder_secret"
 else
   fail "seed credential: $(tail -3 "$out/seed-credential-install.txt")"
 fi
-if [ "$(kubectl -n "$data" get secret ztd-token-store-credentials -o json | jq -r '(.data["credential.sdjwt"] // "" | length > 0) and (.data["holder-key.pem"] // "" | length > 0)')" = true ]; then
+holder_keys=$(kubectl -n "$data" get secret "$holder_secret" -o json | jq -r '[.data // {} | to_entries[] | select(.value != "") | .key] | map(select(. == "credential.sdjwt" or . == "holder-key.pem")) | join(" ")')
+if [ "$zone" = a ] && [ "$holder_keys" = "credential.sdjwt holder-key.pem" ]; then
   pass "the holder Secret carries the credential and its holder key (contents not printed)"
+elif [ "$zone" = b ] && [ "$holder_keys" = credential.sdjwt ] &&
+  [ "$(bao read -format=json "$wallet_mount/keys/$wallet_key" </dev/null | jq -r '.data | "\(.exportable) \(.allow_plaintext_backup)"')" = "false false" ]; then
+  pass "the holder Secret carries the credential and no holder key; the wallet's key is in OpenBao, not exportable"
 else
-  fail "the holder Secret has no credential"
+  fail "the holder Secret carries '$holder_keys'"
 fi
 
 runner_caller="[{\"namespace\":\"$data\",\"name\":\"scenario-hooks\"}]"
-if helm install ztd-token-store deployment/helm/token-store -n "$data" --set runtime.enabled=true --set trustDomain=$td \
+if [ "$zone" = a ]; then
+  store_flags=(--set "trustDomain=$td" --set-json "runtime.retireCallers=$runner_caller" --set-json "runtime.acquireCallers=$runner_caller"
+    --set-json 'networkPolicy.ingressFrom=[{"podSelector":{}}]')
+else
+  # The zone's file as it is, and this run's operator beside its peers, for the mesh to refuse.
+  store_flags=(-f "$runner_values/ztd-token-store.yaml" --set "runtime.holderSecret=$holder_secret" --set runtime.holderKeyInSecret=false
+    --set 'networkPolicy.ingressFrom[2].podSelector.matchLabels.app\.kubernetes\.io/name=operator')
+fi
+if helm install ztd-token-store deployment/helm/token-store -n "$data" --set runtime.enabled=true "${store_flags[@]}" \
   --set runtime.existingConfigMap=ztd-token-store-acquisition --set runtime.credentialsSecret=ztd-token-store-credentials \
-  --set-json "runtime.retireCallers=$runner_caller" --set-json "runtime.acquireCallers=$runner_caller" --set networkPolicy.enabled=true \
-  --set-json 'networkPolicy.ingressFrom=[{"podSelector":{}}]' --set-json 'networkPolicy.egress=[{}]' \
+  --set networkPolicy.enabled=true --set-json 'networkPolicy.egress=[{}]' \
   --set-json 'networkPolicy.schemaEgress=[{"to":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"ztd-postgres"}}}],"ports":[{"port":5432,"protocol":"TCP"}]},{}]' \
   --set "image.repository=$reg/token-store" --set "image.digest=${digest[token-store]}" --set database.existingSecret=token-store-database \
   --set "openbao.address=http://ztd-openbao.$mgmt.svc:8200" --wait --wait-for-jobs --timeout 5m > "$out/token-store-install.txt" 2>&1; then
-  pass "the token store is ready; the runner is its only retire and acquire caller"
+  pass "the token store is ready; the runner is its only retire, acquire and present caller"
 else
   fail "token store install: $(tail -3 "$out/token-store-install.txt")"
 fi
@@ -632,10 +747,10 @@ port: 8080
 serviceAccount: {create: true, name: $1}
 trustDomain: $td
 callers: [{namespace: $data, name: operator}]
-resetCallers: [{namespace: $data, name: scenario-hooks}]
+$([ "$zone" = b ] || echo "resetCallers: [{namespace: $data, name: scenario-hooks}]")
 podAnnotations: {sidecar.istio.io/nativeSidecar: "true"}
 networkPolicy:
-  ingressFrom: [{podSelector: {matchLabels: {app.kubernetes.io/name: operator}}}, {podSelector: {matchLabels: {app.kubernetes.io/name: intruder}}}]
+  ingressFrom: [{podSelector: {matchLabels: {app.kubernetes.io/name: operator}}}, {podSelector: {matchLabels: {app.kubernetes.io/name: intruder}}}, {podSelector: {matchLabels: {app.kubernetes.io/name: ztd-edge}}}, {podSelector: {matchLabels: {app.kubernetes.io/name: ztd-edge-channel}}}]
   egress: [{}]
 EOF
 }
@@ -668,12 +783,36 @@ env:
 EOF
 } > "$work/resource-values.yaml"
 for app in participant resource; do
-  if helm install "ztd-$app" deployment/helm/application-service -n "$data" -f "$work/$app-values.yaml" --wait --timeout 5m > "$out/$app-install.txt" 2>&1; then
+  if helm install "ztd-$app" deployment/helm/application-service -n "$data" -f "$work/$app-values.yaml" ${runner_values:+-f "$runner_values/application-reset.yaml"} --wait --timeout 5m > "$out/$app-install.txt" 2>&1; then
     pass "the $app is running in token mode from the application-service chart"
   else
     fail "$app install: $(tail -3 "$out/$app-install.txt")"
   fi
 done
+
+if [ "$zone" = b ]; then
+  step "The rules no release owns: the two gateways kept off /reset"
+  # edge_gets WANT-RESET: each gateway's identity on the Participant, GET /state and POST /reset.
+  # shellcheck disable=SC2329 # invoked through wait_until
+  edge_gets() {
+    local gw
+    for gw in ztd-edge ztd-edge-channel; do
+      [ "$(ccurl "$data" "$gw" "$work/edge.http" "http://ztd-participant:8080/state")" = 200 ] &&
+        [ "$(ccurl "$data" "$gw" "$work/edge.http" -X POST "http://ztd-participant:8080/reset")" = "$1" ] || return 1
+    done
+  }
+  # As it is on the zone today: every path.
+  python3 - "$runner_values/rules.yaml" <<'PY' | kubectl apply -f - >/dev/null
+import sys, yaml
+live = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d["metadata"]["name"] in ("ztd-participant-identities", "ztd-participant-edge-channel")]
+for p in live:
+    p["spec"]["rules"][0]["to"] = [{"operation": {"ports": ["8080"], "paths": ["/*"]}}]
+print(yaml.safe_dump_all(live))
+PY
+  if wait_until 60 edge_gets 200; then pass "with the zone's present rules each gateway's POST /reset is answered 200: the gap this closes"; else fail "the present rules: POST /reset from a gateway $(head -1 "$work/edge.http")"; fi
+  kubectl apply -f "$runner_values/rules.yaml" >/dev/null
+  if wait_until 60 edge_gets 403; then pass "with the runner's rules each gateway's POST /reset is 403, and its GET /state still 200"; else fail "the runner's rules: POST /reset from a gateway $(head -1 "$work/edge.http")"; fi
+fi
 
 step "The scenario-hook runner, behind TLS 1.3 and a bearer, its revocation steps configured"
 ec_key "$work/tls.key"
@@ -686,17 +825,30 @@ kubectl -n "$data" create secret generic scenario-hooks-database \
   --from-literal=database-url="postgres://postgres:verify@ztd-postgres:5432/hooks?sslmode=disable" >/dev/null
 kubectl -n "$data" create configmap scenario-hooks-trust --from-file=issuer-keys.json="$work/issuer-keys.json" \
   --from-file=outcome-keys.json="$work/outcome-keys.json" >/dev/null
+# Zone B's settings are complete as they are, the runner's egress with them; zone A's lanes are its umbrella's.
+runner_flags=()
+if [ "$zone" = a ]; then
+  runner_flags=(--set "revocation.holderSecret=$holder_secret" --set-json 'networkPolicy.egress=[{}]'
+    --set "revocation.verificationURL=http://verification-service.$mgmt.svc.cluster.local:8080"
+    --set "revocation.tokenStoreURL=http://ztd-token-store.$data.svc:8080"
+    --set "participantURL=http://ztd-participant.$data.svc:8080" --set "resourceURL=http://ztd-protected-resource.$data.svc:8080")
+fi
 # kind has no load balancer, so helm does not wait on the Service; the Deployment's rollout is the gate.
 # shellcheck disable=SC2046
 if helm install ztd-scenario-hooks deployment/helm/scenario-hooks -n "$data" -f "$work/render/ztd-scenario-hooks.values.yaml" \
-  $(img scenario-hooks) --set revocation.holderSecret=ztd-token-store-credentials --set-json 'networkPolicy.egress=[{}]' \
-  --set revocation.verificationURL="http://verification-service.$mgmt.svc.cluster.local:8080" \
-  --set revocation.tokenStoreURL="http://ztd-token-store.$data.svc:8080" \
-  --set participantURL="http://ztd-participant.$data.svc:8080" --set resourceURL="http://ztd-protected-resource.$data.svc:8080" \
+  $(img scenario-hooks) ${runner_flags[@]+"${runner_flags[@]}"} \
   > "$out/scenario-hooks-install.txt" 2>&1 && kubectl -n "$data" rollout status deploy/scenario-hooks --timeout=180s >> "$out/scenario-hooks-install.txt" 2>&1; then
   pass "the runner is ready with its revocation configuration"
 else
   fail "runner install: $(tail -3 "$out/scenario-hooks-install.txt")"
+fi
+if [ "$zone" = b ]; then
+  if kubectl -n "$data" get deploy scenario-hooks -o json | jq -e '.spec.template.spec | (.volumes[] | select(.name == "holder") | .secret.items | map(.key)) == ["credential.sdjwt"]
+      and ([.containers[].env[].name | select(test("OPENBAO|HOLDER_KEY|VERIFICATION_URL"))] == [])' >/dev/null; then
+    pass "the runner mounts the credential alone and is given no holder key, OpenBao or verification address"
+  else
+    fail "the runner's pod has more than the credential"
+  fi
 fi
 kubectl -n "$data" port-forward deploy/scenario-hooks 18443:8443 > "$work/pf.log" 2>&1 &
 pf_pid=$!
@@ -751,6 +903,7 @@ step "2 Reset"
 expect "publish-status 0" 200 0 publish-status s1 2 0
 expect "read-status after the restore" 200 0 read-status s2 2
 expect "cache-expiry" 200 true cache-expiry s3 2 '{"statusListSeconds":60}'
+expect "verify-revocation after the restore" 200 '"verified"' verify-revocation s3v 2
 expect "reset-resource" 200 '{"seedVersion":"v1","status":"reset"}' reset-resource s4 2
 code=$(hook reset-participant s5 2)
 if [ "$code" = 200 ] && [ "$(jq -r '.value.state + " " + (.value.history | length | tostring)' "$work/answer.json")" = "idle 1" ]; then pass "reset-participant: idle with one reset entry"; else fail "reset-participant: $code $(head -c 300 "$work/answer.json")"; fi
@@ -759,7 +912,7 @@ code=$(hook acquire-route s7 2)
 if [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ]; then pass "acquire-route activated after the reset"; else fail "acquire-route after reset: $code $(head -c 300 "$work/answer.json")"; fi
 # The rotation: the runner asks the seed release's endpoint, and answers once its own mounted copy is the
 # new credential (the kubelet's next sync, up to a minute or more).
-credential_sha() { kubectl -n "$data" get secret ztd-token-store-credentials -o jsonpath='{.data.credential\.sdjwt}' | base64 -d | openssl dgst -sha256 -r | cut -c1-64; }
+credential_sha() { kubectl -n "$data" get secret "$holder_secret" -o jsonpath='{.data.credential\.sdjwt}' | base64 -d | openssl dgst -sha256 -r | cut -c1-64; }
 old=$(credential_sha)
 code=$(hook rotate-credential s8 2)
 new=$(credential_sha)
@@ -845,13 +998,26 @@ for svc in ztd-participant ztd-protected-resource; do
   code=$(ccurl "$data" operator "$work/reset.http" -X POST "http://$svc:8080/reset")
   [ "$code" = 403 ] && pass "an ordinary caller's POST /reset on $svc: 403" || fail "ordinary caller POST /reset on $svc: $code"
 done
+if [ "$zone" = b ]; then
+  # The report needs the guard, which is not here. What the rules decide is whether the runner's
+  # POST /demo reaches the Participant: its own answer carries a reason code, the mesh's 403 or 503 none.
+  code=$(hook read-report x5 3)
+  if [ "$code" = 502 ] && grep -qE '/demo answered [0-9]{3} [A-Z]' "$work/answer.json"; then
+    pass "the runner's POST /demo reaches the Participant, which has no guard to go through here ($(jq -r .error.message "$work/answer.json" 2>/dev/null | head -c 120))"
+  else
+    fail "the runner's POST /demo: $code $(head -c 300 "$work/answer.json")"
+  fi
+fi
 code=$(ccurl "$data" operator "$work/state.http" "http://ztd-participant:8080/state")
 [ "$code" = 200 ] && pass "the same caller's GET /state on the Participant: 200 (its other paths kept)" || fail "operator GET /state: $code"
 code=$(ccurl "$data" operator "$work/put.http" -X PUT --data 1 "http://status-list.$mgmt.svc.cluster.local:8080/lists/participant/entries/0")
 [ "$code" = 403 ] && pass "another identity's status-list PUT: 403" || fail "status-list PUT by another identity: $code"
-for path in retire acquire; do
+for path in retire acquire present; do
+  body="{\"route\":\"$route\",\"actor\":\"x\",\"scenarioId\":\"x\",\"requestId\":\"x\"}"
+  # A request the store answers for the runner: only the caller differs.
+  [ "$path" != present ] || body="{\"route\":\"$route\",\"challenge\":\"$(hex 16)\",\"audience\":\"https://hooks.test/probe\"}"
   code=$(ccurl "$data" operator "$work/$path.http" -X POST -H 'Content-Type: application/json' \
-    --data "{\"route\":\"$route\",\"actor\":\"x\",\"scenarioId\":\"x\",\"requestId\":\"x\"}" "http://ztd-token-store:8080/internal/$path")
+    --data "$body" "http://ztd-token-store:8080/internal/$path")
   [ "$code" = 403 ] && pass "another identity's token-store /internal/$path: 403" || fail "token-store /internal/$path by another identity: $code"
 done
 resets_before=$(kubectl -n "$data" logs deploy/ztd-protected-resource -c ztd-protected-resource 2>/dev/null | grep -c 'protected resource reset' || true)
@@ -1106,9 +1272,9 @@ pg_data "SELECT request_id, step, generation, operator, state, status FROM hook_
 pg_data "SELECT event_id, at, kind, reason_code FROM audit_event WHERE kind LIKE 'upstream.%' ORDER BY event_id" tokenstore > "$out/store_acquisitions.txt" 2>&1 || true
 pg_mgmt "SELECT request_id, created_at, consumed_at IS NOT NULL, status, reason_code, detail FROM verification_request ORDER BY created_at" > "$out/verification_request.txt" 2>&1 || true
 for i in "${images[@]}"; do printf '%s %s\n' "$i" "${digest[$i]}"; done > "$out/images.txt"
-jq -Rn --arg commit "$(git rev-parse HEAD)" --argjson dirty "$dirty" \
+jq -Rn --arg commit "$(git rev-parse HEAD)" --argjson dirty "$dirty" --arg zone "$zone" \
   --arg kind "$KIND_NODE_IMAGE" --arg istio "$istio_version" --arg pg "$POSTGRES_IMAGE" --arg bao "$OPENBAO_IMAGE" \
-  '{commit: $commit, dirty_paths: $dirty, kind_node: $kind, istio: $istio, postgres: $pg, openbao: $bao,
+  '{commit: $commit, dirty_paths: $dirty, zone: $zone, kind_node: $kind, istio: $istio, postgres: $pg, openbao: $bao,
     images: ([inputs | split(" ") | {(.[0]): .[1]}] | add)}' < "$out/images.txt" > "$out/environment.json"
 
 echo

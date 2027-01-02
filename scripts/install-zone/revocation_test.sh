@@ -112,6 +112,32 @@ PY
   fi
 done
 
+# Zone B's runner settings, over its zone file: the token store presents, and the releases name the
+# runner of ztd-m3-b as they name it in their own values.
+runner_b=$root/deployment/helm/values/token-path/zone-b/scenario-runner/zone-values.yaml
+python3 - "$runner_b" "$work/runner-b.yaml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["scenarioHooks"]["values"]["service"]["sourceRanges"] = ["198.51.100.7/32"]
+d["statusList"]["install"] = True
+d["seedCredential"] = {"install": True}
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+id_b=spiffe://zone-b.trust.facis.cloud/ns/ztd-m3-b/sa/scenario-hooks
+if ZONE_VALUES="$root/deployment/helm/ztd/zones/zone-b.yaml" ZONE_VALUES_EXTRA="$work/runner-b.yaml" RENDER_DIR="$work/runner-b" KUBE_CONTEXT=none \
+  "$root/scripts/install-zone/install.sh" render ztd-status-list ztd-seed-credential ztd-scenario-hooks >"$work/runner-b.log" 2>&1 &&
+  grep -q 'SCENARIO_HOOKS_PRESENTER, value: "token-store"' "$work/runner-b/ztd-scenario-hooks.yaml" &&
+  ! grep -qE 'HOLDER_KEY|VERIFICATION_URL' "$work/runner-b/ztd-scenario-hooks.yaml" &&
+  grep -q "STATUS_LIST_WRITERS, value: \"[^\"]*$id_b\"" "$work/runner-b/ztd-status-list.yaml" &&
+  grep -q "SEED_CREDENTIAL_CALLER, value: \"$id_b\"" "$work/runner-b/ztd-seed-credential.yaml"; then
+  echo "ok    zone B's runner settings render over its zone file: the token store presents, one runner named"
+else
+  echo "FAIL  zone B's runner settings: $(tail -3 "$work/runner-b.log")"; failures=$((failures + 1))
+fi
+if grep -q '^scenarioHooks:' "$root/deployment/helm/ztd/zones/zone-b.yaml"; then
+  echo "FAIL  zone B's file declares the runner before its window"; failures=$((failures + 1))
+fi
+
 # The credential's role and entitlement: the default pair runs the Job as before (no flag, which zone
 # A's pinned image would refuse), and any other pair goes as the two flags, never as variables, so an
 # image without them fails instead of issuing the default pair.

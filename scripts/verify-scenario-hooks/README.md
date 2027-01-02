@@ -6,6 +6,8 @@ store, Participant and Protected Resource, all built from the working tree and r
 
 ```
 scripts/verify-scenario-hooks/verify.sh [--out DIR]   # default .dev/scenario-hooks
+scripts/verify-scenario-hooks/verify.sh --zone b       # zone B's layout, default .dev/scenario-hooks-zone-b
+scripts/verify-scenario-hooks/entry-reset.sh           # the entry gateway's answer to /reset, two containers, no cluster
 KEEP=1 scripts/verify-scenario-hooks/verify.sh         # leave the cluster running
 ```
 
@@ -25,17 +27,34 @@ Needs docker, go, helm, kind, kubectl, curl, jq, openssl, python3 with PyYAML an
   (`cluster.local`, istiod's CA) and the issuers' names over them; the verification service's
   OpenBao address is the run's own `verification-openbao` Service, which its OpenBao row cuts off.
 
+With `--zone b` the same checks run on zone B's layout, from
+`deployment/helm/values/token-path/zone-b/scenario-runner` over the zone file:
+
+- the token circuit and the runner in `ztd-m3-b`, trust domain `zone-b.trust.facis.cloud`, route `report-read`;
+- the credential bound to the transit key `ocm/zone-b/keys/wallet-zone-b`, not exportable, and its own Secret
+  without a holder key: the token store presents it, also for the runner's `verify-revocation`. The store's
+  OpenBao token holds zone B's policy only;
+- the runner's egress, the status list's and the token store's ingress as zone B's files give them, and the
+  runner's pod shown to mount the credential alone;
+- the identities of the two gateways (`ztd-edge`, `ztd-edge-channel`): under the zone's present rules their `POST /reset` is answered 200,
+  under `rules.yaml` 403, their `GET /state` 200 both times;
+- PostgreSQL in the mesh, where only the runner's own rule admits the runner;
+- the runner's `POST /demo` reaching the Participant, by the reason code of its answer. The report itself needs the guard, which is not here.
+
+Left out: the W-Stack check, Kubernetes auth to OpenBao (`scripts/verify-wallet-presentation` has both) and
+the two Participant gateways themselves (`entry-reset.sh` runs one's configuration).
+
 ## What it checks
 
 1. **Revoke** through the runner's HTTPS API: read-status 0, publish-status 1, read-status 1, the
    real 60 s cache wait, retire-fixture-token, verify-revocation `"revoked"`, the explicit acquisition
    refused `CRED-OUTCOME-NOT-VERIFIED` with cause `CRED-REVOKED`, and no request at the resource.
 2. **Reset**: publish-status 0, read-status 0, the wait, both service resets, the Participant ready,
-   the explicit acquisition activated.
+   the explicit acquisition activated; `verify-revocation` answers `"verified"` once restored.
 3. **Refusals**: no or wrong bearer 401; TLS 1.2 refused; a `ztd-data` pod calling the runner's port
    gets no connection, or none that completes TLS; an ordinary mesh caller's `POST /reset` 403 on both services while its
    `GET /state` is served; another identity's status-list `PUT` and token-store `/internal/retire` and
-   `/internal/acquire` 403; a replayed request id answered from the ledger (the resource reset once);
+   `/internal/acquire` and `/internal/present` 403; a replayed request id answered from the ledger (the resource reset once);
    an older generation `409 HOOK-STALE-GENERATION`.
 4. **Fail closed**: with the status list scaled to zero and its cache expired, the acquisition is not
    activated and the resource is not reached.
@@ -61,7 +80,7 @@ service's requests and what became of them), `environment.json`, `images.txt`, t
 - kind, not a zone: no Cilium, no SPIRE (istiod's own CA), no zone umbrella and so no namespace
   default deny; the mesh is STRICT in both namespaces. The charts' own NetworkPolicies and mesh rules
   apply; the runner's, the token store's and the two application services' egress are opened wide
-  here (`egress: [{}]`), their mesh rules are not.
+  here (`egress: [{}]`), except the runner's with `--zone b`; their mesh rules are not.
 - A replayed request id returns the same JSON, not the same bytes: the ledger keeps the answer as
   `jsonb`, which orders the members anew.
 - No load balancer: the positive calls reach the runner by `kubectl port-forward`, on the pod's
@@ -78,6 +97,6 @@ service's requests and what became of them), `environment.json`, `images.txt`, t
   `scripts/verify-verification-service`. The runner reports an acquisition that failed rather than
   was refused as a step failure; the store's reason code is in its audit rows, not in the runner's
   answer.
-- The holder Secret is the token store's credentials Secret (the seed Job's `secret.name` is set to
+- For zone A the holder Secret is the token store's credentials Secret (the seed Job's `secret.name` is set to
   it); zone A's file names a separate `seeded-credential` Secret, which the token store's install must
   then mount.

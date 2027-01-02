@@ -1,0 +1,6 @@
+# Layered on the values of the live releases ztd-participant and ztd-resource in ztd-m3-b (helm
+# upgrade --reset-then-reuse-values -f this file): the scenario runner, and it alone, may POST /reset
+# (policy <name>-reset, which also lets it GET /state), and its pods may reach port 8080. rules.yaml takes
+# /reset from the gateways.
+trustDomain: zone-b.trust.facis.cloud
+resetCallers: [{namespace: ztd-m3-b, name: scenario-hooks}]

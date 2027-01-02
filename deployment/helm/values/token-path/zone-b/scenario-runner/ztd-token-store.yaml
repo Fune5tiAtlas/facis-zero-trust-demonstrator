@@ -1,0 +1,12 @@
+# Layered on the values of the live release ztd-token-store in ztd-m3-b, after
+# ztd-token-store-presentation.yaml (helm upgrade --reset-then-reuse-values -f this file): the scenario
+# runner may retire, acquire and have the credential presented, each path with its mesh rule. The
+# guard keeps its own rule (ztd-token-store-identities). The ingress list is restated whole.
+trustDomain: zone-b.trust.facis.cloud
+runtime:
+  retireCallers: [{namespace: ztd-m3-b, name: scenario-hooks}]
+  acquireCallers: [{namespace: ztd-m3-b, name: scenario-hooks}]
+networkPolicy:
+  ingressFrom:
+    - podSelector: {matchLabels: {app.kubernetes.io/name: ztd-guard}}
+    - podSelector: {matchLabels: {app.kubernetes.io/name: scenario-hooks}}

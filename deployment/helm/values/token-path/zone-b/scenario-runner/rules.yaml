@@ -1,0 +1,59 @@
+# The rules of ztd-m3-b that no release owns (they were applied by hand) and that the scenario runner
+# changes. ztd-participant-identities and ztd-participant-edge-channel replace the live ones: the two
+# gateways kept every path, /reset with them, and ALLOW rules add up, so resetCallers alone does not
+# close it. The others are new and only add the runner. Applied in the runner's window
+# (README.md, "The scenario runner").
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: ztd-participant-identities, namespace: ztd-m3-b}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: ztd-participant}}
+  action: ALLOW
+  rules:
+    - from: [{source: {principals: [zone-b.trust.facis.cloud/ns/ztd-m3-b/sa/ztd-edge]}}]
+      to: [{operation: {ports: ["8080"], notPaths: [/reset, /reset/*]}}]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: ztd-participant-edge-channel
+  namespace: ztd-m3-b
+  labels: {ztd.facis.io/window: s6-20261218}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: ztd-participant}}
+  action: ALLOW
+  rules:
+    - from: [{source: {principals: [zone-b.trust.facis.cloud/ns/ztd-m3-b/sa/ztd-edge-channel]}}]
+      to: [{operation: {ports: ["8080"], notPaths: [/reset, /reset/*]}}]
+---
+# The runner's read-report: POST /demo and nothing else, beside the chart's <name>-reset.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: ztd-participant-scenario-hooks, namespace: ztd-m3-b}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: ztd-participant}}
+  action: ALLOW
+  rules:
+    - from: [{source: {principals: [zone-b.trust.facis.cloud/ns/ztd-m3-b/sa/scenario-hooks]}}]
+      to: [{operation: {ports: ["8080"], methods: [POST], paths: [/demo]}}]
+---
+# The runner's own database in the slice's PostgreSQL.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: ztd-postgres-scenario-hooks, namespace: ztd-m3-b}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: ztd-postgres}}
+  action: ALLOW
+  rules:
+    - from: [{source: {principals: [zone-b.trust.facis.cloud/ns/ztd-m3-b/sa/scenario-hooks]}}]
+      to: [{operation: {ports: ["5432"]}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: ztd-postgres-scenario-hooks, namespace: ztd-m3-b}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: ztd-postgres}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: scenario-hooks}}}]
+      ports: [{port: 5432, protocol: TCP}]
