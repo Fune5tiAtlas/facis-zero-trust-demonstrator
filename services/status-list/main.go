@@ -262,8 +262,8 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	need := []struct{ name, v string }{{"--signing-key", o.signingKey}, {"--openbao-url", o.openBaoURL}}
 	switch cmd {
 	case "init":
-		if o.initSize, err = strconv.Atoi(size); err != nil || o.initSize < 1 || o.initSize > maxSize {
-			return o, fmt.Errorf("--size must be 1..%d", maxSize)
+		if o.initSize, err = strconv.Atoi(size); err != nil || !validSize(o.initSize) {
+			return o, fmt.Errorf("--size must be a multiple of 8, 8..%d", maxSize)
 		}
 		if !namePattern.MatchString(o.initList) {
 			return o, errors.New("--list must be a list name ([a-z0-9-]{1,63})")
@@ -301,6 +301,9 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	return o, nil
 }
 
+// validSize: whole bytes only, or the padding bits would be published as entries nobody can set.
+func validSize(n int) bool { return n > 0 && n <= maxSize && n%8 == 0 }
+
 func parseLists(s string) (map[string]int, error) {
 	out := map[string]int{}
 	for _, part := range strings.Split(s, ",") {
@@ -309,8 +312,8 @@ func parseLists(s string) (map[string]int, error) {
 		}
 		name, size, ok := strings.Cut(part, ":")
 		n, err := strconv.Atoi(size)
-		if !ok || !namePattern.MatchString(name) || err != nil || n < 1 || n > maxSize {
-			return nil, fmt.Errorf("--lists entry %q: want name:size, size 1..%d", part, maxSize)
+		if !ok || !namePattern.MatchString(name) || err != nil || !validSize(n) {
+			return nil, fmt.Errorf("--lists entry %q: want name:size, size a multiple of 8, 8..%d", part, maxSize)
 		}
 		out[name] = n
 	}

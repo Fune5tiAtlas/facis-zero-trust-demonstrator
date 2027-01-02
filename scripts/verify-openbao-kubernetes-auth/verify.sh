@@ -11,7 +11,7 @@
 # status list and the seed Job are installed from their charts with that login and zone A's own roles
 # (deployment/helm/ztd/zones/zone-a.yaml, the ttl shortened): the list is created, written and signed, the
 # credential issued, and the list still signs and writes once the login's token expired, where the same
-# programs on a stored token fail. No mesh runs: the Istio resources are inert and the caller's identity
+# programs on a stored token fail; a list whose state is deleted is not recreated by an upgrade. No mesh runs: the Istio resources are inert and the caller's identity
 # header is sent by the script. Last,
 # an upgrade that changes the roles of a store whose root token is revoked fails loudly instead of
 # leaving the roles unapplied. Short ttls prove expiry and re-login; they are not a soak.
@@ -128,6 +128,13 @@ kubernetesAuth:
         path "transit/keys/kubeauth-test" { capabilities = ["read", "update"] }
         path "transit/keys/kubeauth-signing" { capabilities = ["read"] }
         path "transit/sign/kubeauth-signing" { capabilities = ["update"] }
+    - name: kubeauth-loss
+      namespace: $app_ns
+      serviceAccount: kubeauth-other
+      audience: openbao
+      ttl: $ttl
+      policy: |
+        path "secret/metadata/status-list/participant" { capabilities = ["delete"] }
 EOF
 # Zone A's roles of the two programs and their key, as its file states them but for the ttl.
 python3 - deployment/helm/ztd/zones/zone-a.yaml "$work/auth-values.yaml" "$ttl" <<'PY'
@@ -328,6 +335,20 @@ restarts=$(kubectl -n "$ns" get pod -l app.kubernetes.io/name=status-list -o jso
 if [ "$put $got $bit $restarts" = "200 200 0 0" ]; then pass "past the login token's whole life the running list still writes and signs, without a restart (PUT 200, GET 200, entry 7 = 0)"; else fail "the list past the token's life: PUT $put, GET $got, entry $bit, restarts $restarts"; fi
 kubectl -n "$ns" logs -l app.kubernetes.io/name=status-list --tail=-1 > "$out/status-list.log" 2>&1 || true
 if grep -q "eyJ" "$out/status-list.log"; then fail "a JWT reached the list's log"; fi
+
+step "An upgrade never brings a lost list back as valid"
+upgrade_list() { helm upgrade ztd-status-list deployment/helm/status-list -n "$ns" -f "$work/status-list.yaml" "$@" --wait --wait-for-jobs --timeout 4m > "$work/helm.log" 2>&1 && echo ok || echo failed; }
+put=$(set_entry 7 1); up=$(upgrade_list); got=$(list GET /lists/participant.jwt); bit=$(entry 7 2>/dev/null || echo none)
+if [ "$put $up $got $bit" = "200 ok 200 1" ]; then pass "an upgrade keeps a revoked entry (entry 7 = 1)"; else fail "the upgrade of a whole list: PUT $put, upgrade $up, GET $got, entry $bit: $(tail -2 "$work/helm.log" | tr '\n' ';')"; fi
+# The loss: a role of this test's own may delete the state, and nothing else.
+curl -sS -X POST --data-binary @- http://127.0.0.1:18200/v1/auth/kubernetes/login \
+  < <(jq -n --arg jwt "$(kubectl -n "$app_ns" create token kubeauth-other --audience openbao --duration 10m)" '{role: "kubeauth-loss", jwt: $jwt}') \
+  | jq -r '"X-Vault-Token: " + (.auth.client_token // "")' > "$jwts/loss-header"
+lost=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -H "@$jwts/loss-header" http://127.0.0.1:18200/v1/secret/metadata/status-list/participant)
+up=$(upgrade_list); got=$(list GET /lists/participant.jwt)
+if [ "$lost $up $got" = "204 ok 503" ] && grep -q STATUS-LIST-UNINITIALISED "$work/body"; then pass "after the list's state was deleted an upgrade does not recreate it: GET 503 STATUS-LIST-UNINITIALISED"; else fail "the upgrade after the loss: delete $lost, upgrade $up, GET $got"; fi
+up=$(upgrade_list --set createLists=true); got=$(list GET /lists/participant.jwt)
+if [ "$up $got" = "ok 200" ]; then pass "createLists=true creates it, as the operator asked"; else fail "createLists=true: upgrade $up, GET $got"; fi
 
 step "An upgrade that changes the roles of a configured store fails loudly"
 sed -i.bak "s/ttl: $ttl/ttl: 30s/" "$work/auth-values.yaml"

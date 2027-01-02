@@ -45,9 +45,11 @@ names and what the verification service's `statusPrefixes` admits.
 - Each list's entries are kept in OpenBao KV v2 at `status-list/<name>` and written check-and-set, so
   replicas and restarts agree. A write is acknowledged only after OpenBao accepted it.
 - `status-list init --list NAME --size N` creates a list's state, every entry 0, with a create-only write;
-  it refuses an existing list. The chart's `pre-install,pre-upgrade` hook runs it with `--keep-existing`,
+  it refuses an existing list. The chart's hook runs it on the first install with `--keep-existing`,
   before the server, which cannot become ready without the key: an existing list of the same size is kept
-  (its entries are the scenario's state), one of another size fails the hook. The hook also creates the
+  (its entries are the scenario's state), one of another size fails the hook. An upgrade creates no list, so that
+  a list whose state was lost answers 503 instead of coming back with its revoked credentials valid;
+  `createLists: true` allows it for one upgrade (a new list, or a first install that failed). The hook also creates the
   signing key if missing (where its OpenBao policy allows it: the zones' do not, and create the key with the
   roles) and prints the issuer key to its log. The Job runs as its own account,
   `<serviceAccount.name>-init`; that account, its network policy and its rule to OpenBao are hooks one
@@ -59,7 +61,7 @@ names and what the verification service's `statusPrefixes` admits.
 Flags or `STATUS_LIST_*`: `--addr` (`:8080`), `--ops-addr` (`:9090`), `--public-base-url`, `--issuer`,
 `--signing-key`, `--key-version`, `--header-jwk` (`false`), `--openbao-url`,
 `--openbao-token-file` or `--openbao-auth-role` (with `--openbao-auth-mount`, `--openbao-jwt-file`), `--lists` (`name:size,…`, sizes
-1..65536), `--writers` (SPIFFE IDs). Chart values: `issuer`, `lists`, `writers`, `readers`, `openbao.*`,
+a multiple of 8 up to 65536), `--writers` (SPIFFE IDs). Chart values: `issuer`, `lists`, `writers`, `readers`, `openbao.*`,
 `mesh.trustDomain`, `networkPolicy.*`; the chart refuses an empty issuer, writer or reader list, a wildcard
 identity and a list larger than 65536 entries.
 

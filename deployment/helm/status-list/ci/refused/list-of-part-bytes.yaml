@@ -1,0 +1,3 @@
+# A list whose last byte would publish entries nobody can set.
+# expect: lists[].size
+lists: [{name: participant, size: 9}]

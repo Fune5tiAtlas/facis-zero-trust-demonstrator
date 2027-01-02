@@ -1,7 +1,8 @@
 {{- include "status-list.validate" . -}}
-# Creates each list's state once, every entry 0, and the signing key if missing. On every later
-# install or upgrade an existing list of the same size is kept as it is (its entries are the
-# scenario's state); one of another size fails the hook. The Job runs in the mesh like the server:
+# Creates each list's state once, every entry 0, and the signing key if missing. An existing list of
+# the same size is kept as it is (its entries are the scenario's state); one of another size fails the
+# hook. An upgrade creates no list unless createLists is set: a list whose state was lost would come
+# back with every revoked credential valid. Without its state the server answers 503. The Job runs in the mesh like the server:
 # OpenBao admits mesh identities only. Its sidecar is native, so the Job completes.
 # A pre-install/pre-upgrade hook (after its own account, OpenBao rule and network policy, weight -10): the server
 # cannot become ready without the signing key, so a post-install hook would wait on --wait forever.
@@ -39,6 +40,7 @@ spec:
         fsGroup: 65532 # the token (Secret or projected) is mounted 0440: readable through the group
         seccompProfile:
           type: RuntimeDefault
+      {{- if or .Release.IsInstall .Values.createLists }}
       initContainers:
         {{- range $i, $l := .Values.lists }}
         - name: init-{{ $i }}
@@ -54,6 +56,7 @@ spec:
             capabilities:
               drop: [ALL]
         {{- end }}
+      {{- end }}
       containers:
         - name: done
           image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"

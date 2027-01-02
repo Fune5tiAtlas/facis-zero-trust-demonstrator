@@ -237,9 +237,9 @@ func (s *server) put(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusBadRequest, map[string]string{"error": "index out of range"})
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 8))
+	body, err := io.ReadAll(io.LimitReader(r.Body, 9))
 	value := string(bytes.TrimSpace(body))
-	if err != nil || (value != "0" && value != "1") {
+	if err != nil || len(body) > 8 || (value != "0" && value != "1") {
 		answer(w, http.StatusBadRequest, map[string]string{"error": `body must be "0" or "1"`})
 		return
 	}
