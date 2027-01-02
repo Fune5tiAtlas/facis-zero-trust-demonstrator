@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/connectorclient"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/if03/if03fixture"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/services/token-store/internal/acquire"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/services/token-store/internal/testsupport"
 )
@@ -33,7 +34,8 @@ func TestPresentAnswersTheSignedOutcomeForTheProbeClientOnly(t *testing.T) {
 	s := &Server{
 		cfg: Config{AcquireCallers: []string{hooksPrincipal}, RetireCallers: []string{"spiffe://zone-a.test/ns/ztd-data/sa/other"},
 			Acquisition: &acquire.Loaded{Routes: map[string]acquire.Route{
-				"reader": {Name: "reader", ClientID: "store-route-reader", Audience: "aud", Outcomes: source}, "bare": {Name: "bare"}}}},
+				"reader": {Name: "reader", ClientID: "store-route-reader", Audience: "aud", Outcomes: source}, "bare": {Name: "bare"},
+				"fixture": {Name: "fixture", Outcomes: if03fixture.Fixture{}}}}},
 		log: testLogger(log), callers: headerCaller{}, now: func() time.Time { return now }, acquirer: stub,
 	}
 	h := s.apiRoutes()
@@ -60,6 +62,7 @@ func TestPresentAnswersTheSignedOutcomeForTheProbeClientOnly(t *testing.T) {
 		{"a retire caller", "spiffe://zone-a.test/ns/ztd-data/sa/other", body, http.StatusForbidden, "TOK-CALLER-DENIED"},
 		{"an unknown route", hooksPrincipal, strings.Replace(body, "reader", "nope", 1), http.StatusNotFound, "TOK-ROUTE-UNKNOWN"},
 		{"a route that presents nothing", hooksPrincipal, strings.Replace(body, "reader", "bare", 1), http.StatusNotFound, "TOK-ROUTE-UNKNOWN"},
+		{"a route whose outcomes a fixture signs", hooksPrincipal, strings.Replace(body, "reader", "fixture", 1), http.StatusNotFound, "TOK-ROUTE-UNKNOWN"},
 		{"a client of the caller's choice", hooksPrincipal, strings.Replace(body, "{", `{"clientId":"store-route-reader",`, 1), http.StatusUnprocessableEntity, "TOK-REQUEST-INVALID"},
 		{"a short challenge", hooksPrincipal, strings.Replace(body, challenge, "c", 1), http.StatusUnprocessableEntity, "TOK-REQUEST-INVALID"},
 		{"no audience", hooksPrincipal, strings.Replace(body, "https://hooks.test/probe", "", 1), http.StatusUnprocessableEntity, "TOK-REQUEST-INVALID"},

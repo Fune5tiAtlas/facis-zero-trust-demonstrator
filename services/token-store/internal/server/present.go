@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/connectorclient"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/if03/if03fixture"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/verificationclient"
 )
 
@@ -50,7 +51,8 @@ func (s *Server) handlePresent(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Acquisition != nil {
 		source = s.cfg.Acquisition.Routes[req.Route].Outcomes
 	}
-	if source == nil {
+	// A fixture signs its outcome itself: no credential is presented.
+	if _, fixture := source.(if03fixture.Fixture); source == nil || fixture {
 		s.refuse(w, r, http.StatusNotFound, "TOK-ROUTE-UNKNOWN")
 		return
 	}

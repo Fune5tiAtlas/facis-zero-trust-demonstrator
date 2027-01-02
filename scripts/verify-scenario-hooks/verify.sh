@@ -57,6 +57,10 @@ for tool in docker go helm kind kubectl curl jq openssl python3; do
   command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 2; }
 done
 [ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "bash 4 or later is required" >&2; exit 2; }
+# Only the script's own default folder is emptied; a folder given with --out must be new or empty.
+case "$out" in .dev/scenario-hooks|.dev/scenario-hooks-zone-b) ;;
+  *) [ -z "$(ls -A "$out" 2>/dev/null)" ] || { echo "$out is not empty" >&2; exit 2; } ;;
+esac
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 rm -rf "${out:?}"/*
