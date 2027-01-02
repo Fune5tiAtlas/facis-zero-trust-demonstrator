@@ -167,7 +167,9 @@
 #                                                    the merged values; touches no cluster (CI);
 #                                                    an unknown release name is an error
 #   scripts/install-zone/install.sh uninstall        uninstall in reverse order (the last release
-#                                                    first: gatekeeper when installed)
+#                                                    first: gatekeeper when installed); before
+#                                                    spire, waits for the pods that are ending with
+#                                                    a SPIFFE CSI volume mounted
 #   scripts/install-zone/install.sh telemetry-client-certs
 #                                                    demonstrator role: copy each zone's client
 #                                                    certificate into that zone (TELEMETRY_ZONES)
@@ -313,6 +315,10 @@ SPIRE_CRDS_VERSION=0.6.1
 SPIRE_CRDS_SHA256=ce982e63fc375e392b014fc99e621a55442ab886052413e9bb052f72d66580a8
 SPIRE_VERSION=0.30.4   # SPIRE v1.15.5
 SPIRE_SHA256=a0a442d8b03fa9b7ba733326700e64a6184a466a84ae5a07eda4332a0afd69ae
+# The CSI driver the spire release runs on every node (spiffe-csi-driver in
+# deployment/helm/values/spire.yaml). A volume of it is unmounted through it, so the pods that are
+# ending with one mounted go before the release does (uninstall, spiffe_volumes_released).
+SPIFFE_CSI_DRIVER=csi.spiffe.io
 # Istio's charts come from the release archive, under manifests/charts, which is pinned by its
 # published sha256: one digest covers the three charts. Istio's OCI registry
 # (oci://ghcr.io/istio/release/charts) serves the same charts at 1.31.5; its Helm repository's index
@@ -2488,6 +2494,45 @@ PY
   done
 }
 
+# step_timeout_seconds: STEP_TIMEOUT in seconds, for the wait this script counts itself (helm and
+# kubectl take the duration as written): whole hours, minutes and seconds, as in 10m, 90s or 1h30m.
+step_timeout_seconds() {
+  if [ -z "$STEP_TIMEOUT" ] || ! [[ $STEP_TIMEOUT =~ ^(([0-9]+)h)?(([0-9]+)m)?(([0-9]+)s)?$ ]]; then return 1; fi
+  echo $(( 10#${BASH_REMATCH[2]:-0} * 3600 + 10#${BASH_REMATCH[4]:-0} * 60 + 10#${BASH_REMATCH[6]:-0} ))
+}
+
+# spiffe_volumes_released <seconds>: before release spire goes, no pod is being deleted with a volume
+# of the SPIFFE CSI driver mounted. The kubelet unmounts such a volume through the driver: once the
+# driver has left the node it cannot, the pod is never removed and its namespace stays in
+# Terminating, which the umbrella's removal then waits for in vain. helm uninstall returns when a
+# release's own objects are gone, not their pods, and a pod in its grace period outlives its release
+# (ztd-openbao-0 ends some seconds after its StatefulSet), so the releases removed between it and
+# spire do not always leave it the time. The pods are read again every two seconds, whatever their
+# names, until none is ending with such a volume; past <seconds> the run stops with spire in place,
+# so that the volume can still be unmounted and the uninstall run again. A pod that mounts such a
+# volume and is not being deleted is left alone: it is not the installer's to remove before spire
+# (README, uninstall).
+spiffe_volumes_released() {
+  local deadline=$(( $(date +%s) + $1 )) listed pods said=""
+  while :; do
+    if ! listed=$(kctx get pods --all-namespaces -o json 2>/dev/null) \
+      || ! pods=$(jq -rn --arg driver "$SPIFFE_CSI_DRIVER" 'input.items[]
+        | select(.metadata.deletionTimestamp != null)
+        | select(any(.spec.volumes[]?; .csi.driver? == $driver))
+        | "\(.metadata.namespace)/\(.metadata.name)"' <<<"$listed" 2>/dev/null); then
+      die "uninstall of spire: the pods of $KUBE_CONTEXT could not be listed; spire and the releases after it were not removed"
+    fi
+    [ -n "$pods" ] || return 0
+    pods=${pods//$'\n'/ }
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      die "uninstall of spire refused: after $STEP_TIMEOUT these pods are still ending with a SPIFFE CSI volume mounted: $pods; spire and the releases after it were not removed, run uninstall again once they are gone"
+    fi
+    [ "$pods" = "$said" ] || say "uninstall spire: waiting for the pods that are ending with a SPIFFE CSI volume mounted: $pods"
+    said=$pods
+    sleep 2
+  done
+}
+
 uninstall() {
   zone_file
   # The same refusals as plan, render and install: a zone file whose mesh settings this installer
@@ -2495,13 +2540,21 @@ uninstall() {
   zone_mesh
   preflight
   say "Mesh path: $(path_label)"
-  local i step release ns rest line
+  local i step release ns rest line limit=""
+  # The wait before spire counts STEP_TIMEOUT itself: a value it cannot count is refused here, before
+  # anything is removed.
+  case " ${STEPS[*]%%|*} " in
+    *" spire "*) limit=$(step_timeout_seconds) \
+      || die "STEP_TIMEOUT=$STEP_TIMEOUT is not whole hours, minutes and seconds (10m, 90s, 1h30m), which the wait before spire counts; nothing was removed" ;;
+  esac
   for (( i=${#STEPS[@]}-1; i>=0; i-- )); do
     IFS='|' read -r release ns rest <<<"${STEPS[$i]}"
     ns=$(step_ns "$ns")
     if ! helm --kube-context "$KUBE_CONTEXT" status "$release" -n "$ns" >/dev/null 2>&1; then
       say "uninstall $release: not installed"; continue
     fi
+    # The SPIFFE CSI driver leaves with this release.
+    [ "$release" != spire ] || spiffe_volumes_released "$limit"
     line=$(LIFECYCLE_RELEASE=$release LIFECYCLE_NAMESPACE=$ns LIFECYCLE_TIMEOUT=$STEP_TIMEOUT \
       "$REPO/scripts/lifecycle.sh" uninstall 2>/dev/null | grep '^RESULT_JSON=' | cut -d= -f2-) || true
     [ -n "$line" ] || line='{}'
