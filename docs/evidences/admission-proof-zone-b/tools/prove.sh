@@ -68,6 +68,12 @@ record() {
     echo null > "$out/$file"; fail "$file: not read"; return 1
   fi
 }
+# field <jq filter> <kubectl arguments>: prints one field of a read, or nothing when kubectl or jq ended with an
+# error, whatever it wrote before.
+field() {
+  local filter=$1 raw value; shift
+  raw=$(k "$@" -o json 2>/dev/null) && value=$(jq -r "$filter" <<<"$raw" 2>/dev/null) && echo "$value"
+}
 fingerprint() { # fails when the key does not decode: the hash of an empty input is never a fingerprint
   local der
   der=$(openssl pkey -pubin -outform DER 2>/dev/null | openssl base64 -A 2>/dev/null) && [ -n "$der" ] || return 1
@@ -83,12 +89,12 @@ workloads() { # file: every other pod of the namespace, its identity and restart
 # look <pod name>: sets found to own (this run's annotation), foreign, absent (the API server answered
 # NotFound) or unread, and uid to the pod's UID.
 look() {
-  local raw status; uid=""
+  local raw status owner; uid=""
   ask -n "$NS" get pod "$1" -o json
   if [ "$status" -eq 0 ]; then
-    uid=$(jq -r '.metadata.uid // empty' <<<"$raw" 2>/dev/null)
-    if [ -z "$uid" ]; then found=unread
-    elif [ "$(jq -r --arg a "$OWNER" '.metadata.annotations[$a] // empty' <<<"$raw" 2>/dev/null)" = "$run" ]; then found=own
+    if ! uid=$(jq -r '.metadata.uid // empty' <<<"$raw" 2>/dev/null) || [ -z "$uid" ] \
+      || ! owner=$(jq -r --arg a "$OWNER" '.metadata.annotations[$a] // empty' <<<"$raw" 2>/dev/null); then found=unread; uid=""
+    elif [ "$owner" = "$run" ]; then found=own
     else found=foreign; fi
   elif [ "$raw" = "Error from server (NotFound): pods \"$1\" not found" ]; then found=absent
   else found=unread; fi
@@ -146,9 +152,9 @@ trap interrupted INT TERM HUP
 changed=$(git -C "$repo" status --porcelain -- "$here" "$manifests" "$key" 2>/dev/null)
 note "mode $mode, run $run, namespace $NS, commit $(git -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown)${changed:+, with uncommitted changes to the script, the manifests or the key}"
 [ "$mode" = check ] || note "up to $TRIES tries, $PAUSE s apart; an unclear create is waited for $SETTLE s"
-expect "cluster (kube-system UID)" "$(k get ns kube-system -o json 2>/dev/null | jq -r '.metadata.uid')" "$CLUSTER_UID"
+expect "cluster (kube-system UID)" "$(field .metadata.uid get ns kube-system)" "$CLUSTER_UID"
 [ "$failures" -eq 0 ] || { note "VERDICT FAIL: not zone B, or not reachable; nothing else was read"; exit 1; }
-expect "trust domain of the mesh" "$(k -n istio-system get configmap istio -o json 2>/dev/null | jq -r '.data.mesh' | awk '$1 == "trustDomain:" {print $2}' | tr -d '"')" "$TRUST_DOMAIN"
+expect "trust domain of the mesh" "$(field .data.mesh -n istio-system get configmap istio | awk '$1 == "trustDomain:" {print $2}' | tr -d '"')" "$TRUST_DOMAIN"
 record namespace.json '{name: .metadata.name, uid: .metadata.uid, labels: .metadata.labels}' get ns "$NS"
 expect "$NS labelled for admission" "$(jq -r '.labels["facis.ztd/admission-proof"]? // "none"' "$out/namespace.json")" true
 expect "$NS injects the sidecar" "$(jq -r '.labels["istio-injection"]? // "none"' "$out/namespace.json")" enabled
@@ -186,7 +192,7 @@ sidecar=$(jq -r 'if length == 1 then .[0] else "several" end' "$out/sidecar.json
 if [[ "$sidecar" =~ @sha256:[0-9a-f]{64}$ ]]; then pass "one sidecar image in $NS: $sidecar"; else fail "sidecar images in $NS: expected one, by digest"; fi
 
 # The trust policy: one key, the committed interim key, and no image admitted without a signature.
-trust=$(k -n gatekeeper-system get configmap ztd-admission-provider-trust -o json 2>/dev/null | jq -r '.data["policy.json"]')
+trust=$(field '.data["policy.json"]' -n gatekeeper-system get configmap ztd-admission-provider-trust)
 live=$(jq -r '.publicKeys | if type == "array" then join("\n") else . end' <<<"$trust" 2>/dev/null)
 expect "keys the provider trusts" "$(grep -c 'BEGIN PUBLIC KEY' <<<"$live")" 1
 if ! live_fp=$(fingerprint <<<"$live") || ! repo_fp=$(fingerprint < "$key") \
@@ -227,7 +233,7 @@ split_output() {
   answer=${answer%$'\n'}
 }
 ask "$LOG" get ns "$NS" -o name; split_output "$raw"
-if readable "$raw" && [ "$answer" = "namespace/$NS" ] && grep -q ' verb="GET" .* status="200 OK"' <<<"$records"; then
+if [ "$status" -eq 0 ] && readable "$raw" && [ "$answer" = "namespace/$NS" ] && grep -q ' verb="GET" .* status="200 OK"' <<<"$records"; then
   pass "this kubectl shows the requests it sends"
 else
   fail "this kubectl does not show the requests it sends, or not in the known form"
@@ -315,7 +321,7 @@ HOOK_URL="$SERVER/[^\"?: ]*\\?timeout=([1-9]|[12][0-9]|30)s"
 NO_VERDICT='^Error from server (\(Forbidden\): error when creating "STDIN": admission webhook "validation\.gatekeeper\.sh" denied the request: \[ztd-verified-images\] ADM-PROVIDER-DOWN: (verification did not finish within '$DURATION'|verification still in progress; retry|verification capacity exhausted|too many verifications in progress)'
 NO_VERDICT+='|\(InternalError\): error when creating "STDIN": Internal error occurred: failed calling webhook "validation\.gatekeeper\.sh": (failed to call webhook: Post "'$HOOK_URL'": )?(context deadline exceeded|dial tcp '$ADDRESS': connect: connection refused))$'
 attempt() {
-  local n=1 raw answer status sent posts code pod
+  local n=1 raw answer status sent posts code pod url
   pod=$(sed "s/RUN/$run/" "$manifests/pod-$1.yaml")
   asked="$asked $2"
   while :; do
@@ -333,8 +339,10 @@ attempt() {
     result=unknown
     case "$found" in
       own) if [ "$status" -ne 0 ]; then
-          # Lost means no HTTP status at all: any other answer contradicts a single create that stored the pod.
-          if [[ "$sent" = 1 && "$posts" == *' status="" '* && "$answer" != *$'\n'* && "$answer" =~ $LOST ]]; then
+          # Lost means no HTTP status at all, and an error that names the URL of the recorded request: any other
+          # answer contradicts a single create that stored the pod.
+          url=${posts#* url=\"}; url=${url%%\"*}
+          if [[ "$sent" = 1 && "$posts" == *' status="" '* && "$answer" != *$'\n'* && "$answer" =~ $LOST && "$answer" == *" Post \"$url\": "* ]]; then
             note "      $1: the create's answer was lost; the pod has this run's annotation"
           else
             sent="$sent, with an answer that is not a lost one"
@@ -388,14 +396,17 @@ else
       | select((.imageID | split("@")[1]) == ($i.image | split("@")[1]))] | length' "$out/signed-pod.json")" "$(jq '.images | length' "$out/signed-pod.json")"
   fi
   # The certificate the sidecar holds names the workload: the pod is in the mesh, not only beside a proxy.
+  certificate=""
   k -n "$NS" exec "$SIGNED" -c istio-proxy -- pilot-agent request GET certs 2>/dev/null \
     | jq '[.certificates[]?.cert_chain[]? | {identity: [.subject_alt_names[]?.uri], validFrom: .valid_from, expires: .expiration_time}]' \
-      > "$out/signed-pod-identity.json" 2>/dev/null
+      > "$out/signed-pod-identity.json" 2>/dev/null || { certificate=unread; echo null > "$out/signed-pod-identity.json"; }
   for n in 1 2 3; do look "$SIGNED"; [ "$found" = unread ] || break; sleep "$PAUSE"; done
   if [ "$found" = unread ]; then
     doubt "the signed pod could not be read again after its certificate"
   elif [ "$found" != own ] || [ "$uid" != "$signed_uid" ]; then
     fail "the signed pod changed while its certificate was read"
+  elif [ "$certificate" = unread ]; then
+    doubt "the certificate of the signed pod's sidecar could not be read"
   elif jq -e --arg id "$IDENTITY" '[.[].identity[]? | select(. == $id)] | length > 0' "$out/signed-pod-identity.json" >/dev/null 2>&1; then
     pass "signed pod holds its mesh identity: $IDENTITY"
   else

@@ -7,7 +7,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../../../.." && pwd)
 work=${1:-$(mktemp -d)}; mkdir -p "$work/bin" && work=$(cd "$work" && pwd)
 export STATE="$work/state" KEY="$repo/docs/contracts/keys/interim-cosign.pub"
-REAL_OPENSSL=$(command -v openssl); export REAL_OPENSSL
+REAL_OPENSSL=$(command -v openssl); REAL_JQ=$(command -v jq); export REAL_OPENSSL REAL_JQ
 R=ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator
 D=$(printf 'a%.0s' $(seq 64)); F=sha256:3e9b4b680bfc9fb5269227cffbd6d42be39fbf7c0b908123913864aa4447e764
 export R D F
@@ -18,13 +18,22 @@ cat > "$work/bin/openssl" <<'STUB'
 [ "$CASE" != openssl ] || [ "$1" != pkey ] || exit 1
 exec "$REAL_OPENSSL" "$@"
 STUB
+cat > "$work/bin/jq" <<'STUB'
+#!/usr/bin/env bash
+"$REAL_JQ" "$@"; status=$?
+# shellcheck disable=SC2016  # the text of the filter that reads the annotation: it ends with an error once, after its output
+[ "$CASE" != ownererror ] || [[ "$*" != *'.metadata.annotations[$a]'* ]] || [ -e "$STATE/once-owner" ] || { : > "$STATE/once-owner"; exit 5; }
+exit "$status"
+STUB
 # A stored pod is the file $STATE/signed or $STATE/unsigned: its UID, then the run id of its annotation.
 cat > "$work/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 args="$*"
 nf() { [[ "$args" =~ ztd-admission-proof-(un)?signed-[a-z0-9-]+ ]]; echo "Error from server (NotFound): pods \"${BASH_REMATCH[0]}\" not found" >&2; exit 1; }
+api=https://api.zone.example.test:443/api/v1/namespaces/ztd-m3-b
+posturl="$api/pods?fieldManager=kubectl-create&fieldValidation=Strict"    # in the log and, as kubectl does, in a lost answer
 request() { # what kubectl logs with --vmodule for one request: <verb> <HTTP status>
-  [[ "$args" != *"--vmodule=round_trippers=6,with_retry=6 "* ]] || echo "I1217 01:02:03.000004 5 round_trippers.go:632] \"Response\" verb=\"$1\" url=\"https://api.zone.example.test:443/api/v1/namespaces/ztd-m3-b$([ "$1" = GET ] || echo '/pods?fieldManager=kubectl-create&fieldValidation=Strict')\" status=\"$2\" milliseconds=4" >&2
+  [[ "$args" != *"--vmodule=round_trippers=6,with_retry=6 "* ]] || echo "I1217 01:02:03.000004 5 round_trippers.go:632] \"Response\" verb=\"$1\" url=\"$([ "$1" = GET ] && echo "$api" || echo "$posturl")\" status=\"$2\" milliseconds=4" >&2
 }
 answered() { [ "$CASE" != wrongstatus ] || [[ "$name" != *-unsigned-* ]] || { request POST '504 Gateway Timeout'; return; }; request POST "$1"; }
 created() { answered '201 Created'; echo "pod/$name"; exit 0; }
@@ -34,7 +43,7 @@ raw_deny() { answered '403 Forbidden'; printf '%s%b' "$denied" "$1" >&2; exit 1;
 posted() { echo "I1217 01:02:03.000003 5 round_trippers.go:632] \"Response\" verb=\"POST\" url=\"https://api.zone.example.test$1\" status=\"$2\" milliseconds=4" >&2; args=""; }    # one request to another address
 deny() { answered '403 Forbidden'; printf '%s%s\n' "$denied" "$1" >&2; exit 1; }
 exists() { answered '409 Conflict'; echo 'Error from server (AlreadyExists): error when creating "STDIN": pods already exists' >&2; exit 1; }
-lost() { answered ''; echo "error: error when creating \"STDIN\": Post \"https://api.zone.example.test:443/x\": ${1:-EOF}" >&2; exit 1; }
+lost() { answered ''; echo "error: error when creating \"STDIN\": Post \"${2:-$posturl}\": ${1:-EOF}" >&2; exit 1; }
 unsigned="[ztd-verified-images] ADM-UNSIGNED: no valid signature by a trusted key for $R/fixtures/unsigned@$F"
 other="[ztd-verified-images] ADM-UNSIGNED: no valid signature by a trusted key for $R/proxy-runtime@sha256:$D"
 down='[ztd-verified-images] ADM-PROVIDER-DOWN: verification did not finish within 1s'
@@ -139,9 +148,10 @@ case "$args" in
           joinedhead) echo "uid-s $id" > "$STATE/signed"; lost "${reset}I1217 01:" ;;
           joinedtail) echo "uid-s $id" > "$STATE/signed"; lost "${reset}le.test:443/api/v1/namespaces/x/pods\" status=\"504 Gateway Timeout\"" ;;
           splitlost) echo "uid-s $id" > "$STATE/signed"; lost $'read tcp 192.0.2.7:50000->192.0.2.8:443\nle.test:443/x: read: connection reset by peer' ;;
-          spliturl) echo "uid-s $id" > "$STATE/signed"; answered ''; echo $'error: error when creating "STDIN": Post "https://api.zone.exam\nple.test:443/x": EOF' >&2; exit 1 ;;
-          twourls) echo "uid-s $id" > "$STATE/signed"; answered ''; echo 'error: error when creating "STDIN": Post "https://api.zone.examhttps://api.zone.example.test:443/x": EOF' >&2; exit 1 ;;
+          spliturl) echo "uid-s $id" > "$STATE/signed"; answered ''; echo "error: error when creating \"STDIN\": Post \"${posturl/example/exam$'\n'ple}\": EOF" >&2; exit 1 ;;
+          twourls) echo "uid-s $id" > "$STATE/signed"; answered ''; echo "error: error when creating \"STDIN\": Post \"https://api.zone.exam$posturl\": EOF" >&2; exit 1 ;;
           twoaddresses) echo "uid-s $id" > "$STATE/signed"; lost 'read tcp 192.0.2.7:5->le.test:443/x"status="504": read: connection reset by peer' ;;
+          losturl) echo "uid-s $id" > "$STATE/signed"; lost EOF https://api.zone.example.test:443/x ;;    # not the URL of the recorded request
           lostreset) echo "uid-s $id" > "$STATE/signed"; lost "$reset" ;;
           losttimeout) echo "uid-s $id" > "$STATE/signed"; lost 'net/http: request canceled (Client.Timeout exceeded while awaiting headers)' ;;
           lost) if once lost; then echo "uid-s $id" > "$STATE/signed"; lost; fi; exists ;;
@@ -164,7 +174,8 @@ case "$args" in
     [ "$CASE" != notready ]; exit ;;
   *" exec "*) [ "$CASE" != exchanged ] || echo "uid-f other" > "$STATE/signed"
     : > "$STATE/exec"; sa=default; [ "$CASE" != identity ] || sa=other
-    printf '{"certificates":[{"cert_chain":[{"subject_alt_names":[{"uri":"spiffe://zone-b.trust.facis.cloud/ns/ztd-m3-b/sa/%s"}],"valid_from":"a","expiration_time":"b"}]}]}\n' "$sa"; exit 0 ;;
+    printf '{"certificates":[{"cert_chain":[{"subject_alt_names":[{"uri":"spiffe://zone-b.trust.facis.cloud/ns/ztd-m3-b/sa/%s"}],"valid_from":"a","expiration_time":"b"}]}]}\n' "$sa"
+    [ "$CASE" != execexit ]; exit ;;
   *"get pod ztd-admission-proof-"*" -o json"*)
     [ "$CASE" != nulabsent ] || [ "$kind" != unsigned ] || { printf 'Error from server (NotFound): pods "%s" not\0 found\n' "ztd-admission-proof-unsigned-${args#*-unsigned-}" | sed 's/ -o json//' >&2; exit 1; }
     [ "$CASE" != unread ] || [ "$kind" != unsigned ] || { echo 'Unable to connect to the server: EOF' >&2; exit 1; }
@@ -175,15 +186,17 @@ case "$args" in
     [ "$CASE" != nulrun ] || id="$id\\u0000"    # jq writes this as a NUL byte: not this run's id
     run=$F; [ "$CASE" != digest ] || run=sha256:$D
     side=$D; [ "$CASE" != sidecar ] || side=$(printf 'b%.0s' $(seq 64))
-    printf '{"metadata":{"name":"s","uid":"%s","annotations":{"facis.ztd/admission-proof-run":"%s"}},"spec":{"initContainers":[{"name":"istio-proxy","image":"%s/proxy-runtime@sha256:%s"}],"containers":[{"name":"app","image":"%s/fixtures/app@%s"}]},"status":{"phase":"Running","initContainerStatuses":[{"name":"istio-proxy","imageID":"p@sha256:%s","ready":true,"started":true,"state":{"running":{}}}],"containerStatuses":[{"name":"app","imageID":"a@%s","ready":true,"started":true,"state":{"running":{}}}]}}\n' "$uid" "$id" "$R" "$side" "$R" "$F" "$side" "$run"; exit 0 ;;
+    printf '{"metadata":{"name":"s","uid":"%s","annotations":{"facis.ztd/admission-proof-run":"%s"}},"spec":{"initContainers":[{"name":"istio-proxy","image":"%s/proxy-runtime@sha256:%s"}],"containers":[{"name":"app","image":"%s/fixtures/app@%s"}]},"status":{"phase":"Running","initContainerStatuses":[{"name":"istio-proxy","imageID":"p@sha256:%s","ready":true,"started":true,"state":{"running":{}}}],"containerStatuses":[{"name":"app","imageID":"a@%s","ready":true,"started":true,"state":{"running":{}}}]}}\n' "$uid" "$id" "$R" "$side" "$R" "$F" "$side" "$run"
+    [ "$CASE" != podtail ] || ! once tail || echo 'error: unexpected EOF' >&2    # the first read: a whole pod, then something else
+    exit 0 ;;
   *"get ns kube-system"*) uid=a39ae8ea-ac02-4aec-9c13-cda127b17e2d; [ "$CASE" != cluster ] || uid=other
-    echo "{\"metadata\":{\"uid\":\"$uid\"}}"; exit 0 ;;
+    echo "{\"metadata\":{\"uid\":\"$uid\"}}"; [ "$CASE" != clusterexit ]; exit ;;
   *"get ns ztd-m3-b"*) [ "$CASE" = quiet ] || request GET '200 OK'
     [ "$CASE" != badlog ] || printf 'I1217 01:02:03.000003 5 round_trip\377\n' >&2
-    [[ "$args" != *" -o name" ]] || { echo namespace/ztd-m3-b; exit 0; }
+    [[ "$args" != *" -o name" ]] || { echo namespace/ztd-m3-b; [ "$CASE" != logexit ]; exit; }
     echo '{"metadata":{"name":"ztd-m3-b","uid":"n","labels":{"facis.ztd/admission-proof":"true","istio-injection":"enabled"}}}'; exit 0 ;;
   *"get configmap istio "*) td=zone-b.trust.facis.cloud; [ "$CASE" != trustdomain ] || td=zone-b.trust.invalid
-    jq -n --arg m "accessLogFile: x"$'\n'"trustDomain: $td" '{data: {mesh: $m}}'; exit 0 ;;
+    jq -n --arg m "accessLogFile: x"$'\n'"trustDomain: $td" '{data: {mesh: $m}}'; [ "$CASE" != meshexit ]; exit ;;
   *validatingwebhookconfiguration*) echo '{"webhooks":[{"name":"validation.gatekeeper.sh","failurePolicy":"Fail"}]}'; exit 0 ;;
   *"get constraints"*) act=deny; [ "$CASE" != dryrun ] || act=dryrun
     jq -n --arg a "$act" '{items: [("ztd-allowed-repositories", "ztd-image-digest", "ztd-naming", "ztd-verified-images") | {kind: "K", metadata: {name: .}, spec: {enforcementAction: $a}}]}'; exit 0 ;;
@@ -196,7 +209,7 @@ case "$args" in
     jq -n --argjson s "$second" '{items: [{endpoints: [{addresses: ["192.0.2.8"], targetRef: {name: "p1"}, conditions: {ready: true}}, {addresses: ["192.0.2.9"], targetRef: {name: "p2"}, conditions: {ready: $s}}]}]}'; exit 0 ;;
   *"get configmap ztd-admission-provider-trust"*) list='[]'; [ "$CASE" != allowlist ] || list="[\"$R/fixtures/app@$F\"]"
     jq -n --rawfile key "$KEY" --argjson list "$list" --arg r "$R" --arg c "$CASE" '(if $c == "badkey" then "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n" else $key end) as $k
-      | {data: {"policy.json": ({repositories: [$r], publicKeys: $k, allowedDigests: $list} | tojson)}}'; exit 0 ;;
+      | {data: {"policy.json": ({repositories: [$r], publicKeys: $k, allowedDigests: $list} | tojson)}}'; [ "$CASE" != trustexit ]; exit ;;
   *"get pods"*) [ "$CASE" != nolist ] || exit 1
     [ "$CASE" != nulpods ] || ! grep -q unsigned "$STATE/sent" 2>/dev/null || { pods 0; printf '\0\n'; exit 0; }    # the list after the proof
     more=""; [ "$CASE" != otherrun ] || more=',{"metadata":{"name":"ztd-admission-proof-signed-0","uid":"o"},"spec":{"containers":[]},"status":{}}'
@@ -204,7 +217,7 @@ case "$args" in
 esac
 echo "the simulated kubectl has no answer for: $args" >&2; exit 9
 STUB
-chmod +x "$work/bin/kubectl" "$work/bin/openssl"
+chmod +x "$work/bin/kubectl" "$work/bin/openssl" "$work/bin/jq"
 
 bad=0; n=0
 wrong() { echo "BAD  $*"; bad=$((bad + 1)); }
@@ -257,6 +270,7 @@ try head 3 0 'not shown to come from a single create (requests: 1, incomplete lo
 try tail 3 0 "not shown to come from a single create (requests: 1, with more than the pod's name)"
 for c in taillost joinedlost; do try "$c" 3 0 'not shown to come from a single create (requests: 1, incomplete log'; done
 for c in joinedhead joinedtail splitlost spliturl twourls twoaddresses; do try "$c" 3 0 'not shown to come from a single create (requests: 1, with an answer that is not a lost one)'; done
+try losturl 3 0 'not shown to come from a single create (requests: 1, with an answer that is not a lost one)'
 # The signed pod exists, but the create's answer contradicts it.
 for c in signedexists signeddenied; do try "$c" 3 0 'not shown to come from a single create (requests: 1, with an answer that is not a lost one)'; done
 # Two records joined inside the address, a request to another address, a damaged verb.
@@ -296,6 +310,9 @@ try delonce 0 0 'VERDICT PASS'
 # The signed pod. An unclear answer is final here too.
 try signedghost 3 0 'the create succeeded, but the pod is not found'
 try signedmixed 3 0 'signed: unclear answer (attempt 1, requests: 1), not sent again'
+# A read that gives the right answer and then ends with an error.
+for c in podtail ownererror; do try "$c" 3 0 'signed: whether the pod exists could not be read'; done
+try execexit 3 0 "the certificate of the signed pod's sidecar could not be read"
 try refused 1 0 'signed pod refused'
 try notready 1 0 'not Ready in 180 s'
 try identity 1 0 'does not show the identity'
@@ -305,8 +322,8 @@ try blind 3 0 'could not be read again'
 try digest 1 0 'containers running their declared digest: expected'
 try sidecar 1 0 "signed pod's sidecar image: expected"
 try restart 1 0 "other pods changed"
-# The state before the proof: nothing may be sent.
-for c in cluster:'not zone B' quiet:'this kubectl does not show the requests it sends' badlog:'this kubectl does not show the requests it sends' trustdomain:'trust domain of the mesh: expected' images:'admission-images.json: not read' noapps:'policy-source.json: not read' \
+# The state before the proof: nothing may be sent. In the cases "...exit" kubectl gives the right answer, then ends with an error.
+for c in cluster:'not zone B' clusterexit:'not zone B' meshexit:'trust domain of the mesh: expected' trustexit:'could not be decoded' logexit:'this kubectl does not show the requests it sends' quiet:'this kubectl does not show the requests it sends' badlog:'this kubectl does not show the requests it sends' trustdomain:'trust domain of the mesh: expected' images:'admission-images.json: not read' noapps:'policy-source.json: not read' \
   openssl:'could not be decoded' badkey:'could not be decoded' nolist:'could not be read' otherrun:'pods of another proof run exist' allowlist:'allowedDigests' dryrun:'constraints that deny' \
   onereplica:"replicas desired/ready: expected '2/2', read '1/1'" halfready:"replicas desired/ready: expected '2/2', read '2/1'" endpoint:"ready endpoints of the provider's Service: expected '2', read '1'"; do
   try "${c%%:*}" 1 0 "${c#*:}"
@@ -316,7 +333,7 @@ for c in ghost ghostlate mixedthen lostthen existsthen downlost resent resentdow
   badtime{0..6} badhook{0..3}; do
   [ "$(grep -c -- '-unsigned-' "$work/state-$c/sent")" -eq 1 ] || wrong "$c: the unsigned create was sent again"
 done
-for c in signedghost signedmixed signedline cutsigned head tail taillost joinedlost joinedhead joinedtail splitlost spliturl twourls twoaddresses signedexists signeddenied querysigned nulname nulrun; do
+for c in signedghost signedmixed signedline cutsigned head tail taillost joinedlost joinedhead joinedtail splitlost spliturl twourls twoaddresses losturl podtail ownererror signedexists signeddenied querysigned nulname nulrun; do
   [ "$(grep -c -- '-signed-' "$work/state-$c/sent")" -eq 1 ] || wrong "$c: the signed create was sent again"
 done
 for c in openssl badkey; do [ ! -e "$work/record-$c/trust.json" ] || wrong "$c: a fingerprint was recorded"; done

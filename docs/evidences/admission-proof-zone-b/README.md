@@ -81,7 +81,7 @@ after the command ended, before its pod is recorded as gone.
 |---|---|---|
 | `PASS` | 0 | Every check passed: the proof |
 | `FAIL` | 1 | A check failed: for example the unsigned pod was admitted, or refused for another reason |
-| `INCONCLUSIVE` | 3 | No verdict: time-outs only, a mixed answer, a create that could not be confirmed, or a pod left behind |
+| `INCONCLUSIVE` | 3 | No verdict: time-outs only, a mixed answer, a create that could not be confirmed, a proof pod or its certificate that could not be read, or a pod left behind |
 | `FAIL: interrupted` | 130 | Stopped by a signal, after the clean-up |
 
 ### Clean-up by hand
@@ -130,7 +130,7 @@ the shell drops when it stores a text, is replaced before that by a byte that no
 short, damaged or joined to another, if the one create did not go to the path of the
 namespace's pods (what follows the `?` of its URL does not count), or if its HTTP status is not that of the answer, the count is not known, the run is `INCONCLUSIVE` and
 nothing is sent again. For the signed pod the answer must be the pod's name alone, or a lost one: no HTTP status, and one of the known
-messages of `kubectl` for a lost connection or a time-out, whole. A record that is missing without any trace cannot be noticed. `check` confirms that the
+messages of `kubectl` for a lost connection or a time-out, whole, with the URL of the recorded request. A record that is missing without any trace cannot be noticed. `check` confirms that the
 installed `kubectl` writes that log in the known form.
 
 ## Record
@@ -183,7 +183,7 @@ Where the live zone differs from this repository:
 
 ## What is tested, and what is not yet
 
-`tools/prove_test.sh` runs the script against a simulated `kubectl`, with no cluster: 124 cases. Seven may pass:
+`tools/prove_test.sh` runs the script against a simulated `kubectl`, with no cluster: 132 cases. Seven may pass:
 normal; a time-out followed by the refusal; a create whose answer was lost, in three forms; a deletion that worked at the
 second try; one failed read of the signed pod. Among the others: an admitted unsigned pod; time-outs only; the
 refusal followed by a time-out or any other line; a create that succeeded but is not found, or an unclear
@@ -191,7 +191,8 @@ answer, each followed by the expected refusal; a create that `kubectl` itself se
 does not fit the answer; a refusal mixed on one line; a NUL byte in the answer, the log or a read of the pods;
 a request with the pods' path only in its query; a time-out with an invalid duration; another's pod that takes the name after a lost answer, at an
 interruption or just before the deletion (it stays); this run's own pod stored after an interruption (it is
-deleted); one replica, one ready replica or one ready endpoint; a key that does not decode.
+deleted); one replica, one ready replica or one ready endpoint; a key that does not decode; a read that gives the right answer and then
+ends with an error; a lost answer that names another URL.
 
 The deletion by UID was also tried on a real API server (kind, Kubernetes 1.35.8): with another UID it answers
 `Conflict` and the pod stays.
