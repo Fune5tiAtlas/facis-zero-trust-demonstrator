@@ -21,6 +21,11 @@ They are applied in the runner's own window.
 - **Before it is applied**, the live lists are compared with these files (`ztd-token-store`'s
   `networkPolicy.ingressFrom`, the two Participant rules), since a list in a values file replaces the
   release's. They were read on 2 January 2027.
+- **The database's rules come first.** The two `ztd-postgres-scenario-hooks` rules only add the runner. If
+  `ztd-postgres` had no ALLOW rule or no NetworkPolicy of its own, each would admit the runner alone and cut
+  the connector and the token store off. So both of these must list those clients before `rules.yaml` is
+  applied (they did on 2 January 2027):
+  `kubectl -n ztd-m3-b get authorizationpolicy/ztd-postgres-identities networkpolicy/ztd-postgres -o yaml`.
 - **Back-out.** `helm rollback` of the releases and the recorded Participant rules; the runner's two
   database rules and `ztd-participant-scenario-hooks` are deleted.
 

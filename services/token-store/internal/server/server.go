@@ -99,7 +99,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger) (*Server, error) {
 	}
 	callers := cfg.Callers
 	if callers == nil {
-		if callers, err = meshcaller.NewXFCC(slices.Concat(cfg.ReplayCallers, cfg.RetireCallers, cfg.AcquireCallers, routes.Callers())); err != nil {
+		if callers, err = meshcaller.NewXFCC(slices.Concat(cfg.ReplayCallers, cfg.RetireCallers, cfg.AcquireCallers, cfg.PresentCallers, routes.Callers())); err != nil {
 			pool.Close()
 			return nil, err
 		}
