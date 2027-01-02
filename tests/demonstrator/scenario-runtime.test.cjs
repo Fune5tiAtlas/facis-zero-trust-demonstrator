@@ -397,6 +397,10 @@ test('a live journey runs the seven steps in order under one run ID and shows no
   assert.deepEqual([row.action,row.state,row.runId,row.runResult],['run','completed',runId,'passed']);
   for (const text of [JSON.stringify(res.body),JSON.stringify(status),f.audit()])
     assert.doesNotMatch(text,/private-report-id|runner-bearer/);
+  // A reset ends what the page shows of the run; its audit record stays.
+  assert.equal((await f.h.hook('reset')).statusCode,200);
+  assert.equal((await f.h.status()).scenarioRun,null);
+  assert.match(f.audit(),new RegExp(runId));
 });
 
 test('a journey set to read guard-a takes its decision and not guard-b\'s',async t=>{

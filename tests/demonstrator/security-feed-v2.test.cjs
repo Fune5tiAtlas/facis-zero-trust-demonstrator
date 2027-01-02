@@ -555,6 +555,14 @@ test('the live journey reads what a source reported since a time, from a stream 
     await until(()=>f.get(grun).connected);
     assert.equal(f.feed.missed('gateway-a',time),missed);
   }
+  // More events than are kept: the oldest are gone, so a run that began before them may have missed one.
+  f.advance(10);
+  const later=time+4010;
+  assert.equal(f.feed.missed('gateway-a',later),false);
+  live.write(Array.from({length:201},(_,i)=>sse(state(9+i,'attested',0))).join(''));
+  await until(()=>f.get(grun).last_seq===209);
+  assert.equal(f.feed.missed('gateway-a',later),true);
+  assert.equal(f.feed.missed('gateway-a',later+1),false);
   f.close();
   assert.deepEqual(seqs('gateway-a','channel_state',time),[]);
   assert.equal(f.feed.watch(),false);

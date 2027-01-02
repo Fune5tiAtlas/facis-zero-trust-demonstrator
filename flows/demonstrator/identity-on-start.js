@@ -1,5 +1,5 @@
 'use strict';
-const FLOW_BUILD_ID = 'd3df3ec7cf371e836b6c635db9b295d8ccae20574c9b15aa76b7815f27ed414b';
+const FLOW_BUILD_ID = 'c585bf146645eb78c6f21f564b58489aa9cecd09963e21f32c259e0afb7b4873';
 const OidcSearchParams = nodeUrl.URLSearchParams; const OidcURL = nodeUrl.URL;
 const ISSUER = 'https://keycloak.85.215.131.155.sslip.io/realms/facis-ztd';
 const ORIGIN = 'https://orce.85-215-131-155.sslip.io';
@@ -281,6 +281,7 @@ function scenarioHooks({now = Date.now, step, mode = 'fixture', runtime, audit} 
           failureStep=undefined;
         }
         seeded=true;
+        journey=null;
         lock=null;
         preparation=null;
         generation=random();
