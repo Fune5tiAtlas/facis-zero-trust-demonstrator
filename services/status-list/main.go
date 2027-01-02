@@ -111,7 +111,11 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 				log.Error("the list has no state and is not created here (the chart's createLists allows it)", "list", o.initList)
 				return 1
 			}
-			if rerr != nil || st.Size != o.initSize {
+			if rerr != nil {
+				log.Error("existing list not read", "list", o.initList, "err", rerr)
+				return 1
+			}
+			if st.Size != o.initSize {
 				log.Error("existing list differs from the configured size", "list", o.initList, "stored", st.Size)
 				return 1
 			}

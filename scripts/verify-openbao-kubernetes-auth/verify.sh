@@ -321,13 +321,18 @@ lose_list() {
   lost=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -H "@$jwts/loss-header" http://127.0.0.1:18200/v1/secret/metadata/status-list/participant)
 }
 lose_list
-up=$(upgrade_list); got=$(list GET /lists/participant.jwt)
-if [ "$lost $up $got" = "204 failed 503" ] && grep -q STATUS-LIST-UNINITIALISED "$work/body"; then pass "after the list's state was deleted an upgrade fails and does not recreate it: GET 503 STATUS-LIST-UNINITIALISED"; else fail "the upgrade after the loss: delete $lost, upgrade $up, GET $got"; fi
-next=$(($(helm history ztd-status-list -n "$ns" -o json | jq 'map(.revision) | max') + 1))
+# why the hook of the last upgrade failed: its failed pods are kept until the next hook
+refused() { kubectl -n "$ns" logs -l app.kubernetes.io/component=init -c init-0 --tail=-1 2>/dev/null | grep -q "has no state and is not created here" && echo not-created || echo other; }
+up=$(upgrade_list); got=$(list GET /lists/participant.jwt); why=$(refused)
+if [ "$lost $up $got $why" = "204 failed 503 not-created" ] && grep -q STATUS-LIST-UNINITIALISED "$work/body"; then pass "after the list's state was deleted an upgrade fails and does not recreate it: GET 503 STATUS-LIST-UNINITIALISED"; else fail "the upgrade after the loss: delete $lost, upgrade $up, GET $got, hook $why"; fi
+next_revision() { echo $(($(helm history ztd-status-list -n "$ns" -o json | jq 'map(.revision) | max') + 1)); }
+up=$(upgrade_list --set "createLists.revision=$(next_revision),createLists.names={another}"); got=$(list GET /lists/participant.jwt); why=$(refused)
+if [ "$up $got $why" = "failed 503 not-created" ]; then pass "a permission for another list does not create this one"; else fail "another list's permission: upgrade $up, GET $got, hook $why"; fi
+next=$(next_revision)
 up=$(upgrade_list --set "createLists.revision=$next,createLists.names={participant}"); got=$(list GET /lists/participant.jwt); bit=$(entry 7 2>/dev/null || echo none)
 if [ "$up $got $bit" = "ok 200 0" ]; then pass "createLists creates the named list in the revision it names ($next)"; else fail "createLists: upgrade $up, GET $got, entry $bit: $(tail -2 "$work/helm.log" | tr '\n' ';')"; fi
-lose_list; up=$(upgrade_list --reuse-values); got=$(list GET /lists/participant.jwt)
-if [ "$lost $up $got" = "204 failed 503" ]; then pass "the permission is spent: a later upgrade that reuses the values does not create the list again"; else fail "the reused permission: delete $lost, upgrade $up, GET $got"; fi
+lose_list; up=$(upgrade_list --reuse-values); got=$(list GET /lists/participant.jwt); why=$(refused)
+if [ "$lost $up $got $why" = "204 failed 503 not-created" ]; then pass "the permission is spent: a later upgrade that reuses the values does not create the list again"; else fail "the reused permission: delete $lost, upgrade $up, GET $got, hook $why"; fi
 
 step "An upgrade that changes the roles of a configured store fails loudly"
 sed -i.bak "s/ttl: $ttl/ttl: 30s/" "$work/auth-values.yaml"

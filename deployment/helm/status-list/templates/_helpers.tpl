@@ -98,6 +98,10 @@ http://{{ include "status-list.name" . }}.{{ .Release.Namespace }}.svc.cluster.l
 {{- if not (kindIs "map" (.Values.createLists | default dict)) -}}
 {{- fail "createLists must be {revision, names}" -}}
 {{- end -}}
+{{- with .Values.createLists -}}
+{{- if not (regexMatch "^[0-9]+$" (toString (.revision | default 0))) -}}{{ fail "createLists.revision must be a release revision, a whole number" }}{{- end -}}
+{{- if not (kindIs "slice" (.names | default list)) -}}{{ fail "createLists.names must be a list of list names" }}{{- end -}}
+{{- end -}}
 {{- if not .Values.writers -}}
 {{- fail "writers must name the scenario-hook runner's SPIFFE ID; nobody else sets entries" -}}
 {{- end -}}
