@@ -1,13 +1,13 @@
 openapi: 3.1.0
 info:
   title: FACIS ZTD token store, internal API
-  version: 1.4.0
+  version: 1.5.0
   description: >-
     Internal to the zone. Every call requires mutual TLS with a client certificate whose URI SAN is
     on the store's allow-list (the shape of an X.509 SVID). The store holds the upstream tokens
     minted to it, substitutes them for the guard, offers DPoP proof replay detection to the
-    connector and the guard, and lets the scenario-hook runner retire a route's upstream token or
-    acquire one now. It exposes no endpoint that accepts a caller's proof as a credential.
+    connector and the guard, and lets the scenario-hook runner retire a route's upstream token,
+    acquire one now or present its credential for a probe. It exposes no endpoint that accepts a caller's proof as a credential.
     Statuses here are the store's own; the component that refuses the end caller maps them to the
     reason-code registry.
   license:
@@ -324,6 +324,58 @@ paths:
                   - properties:
                       outcome:
                         const: failed
+  /internal/present:
+    post:
+      summary: Present a named route's credential for a probe
+      operationId: present
+      description: >-
+        For the callers of /internal/acquire: the route's credential presented to the verification
+        service for the caller's challenge. Nothing is acquired, activated or retired. The outcome
+        names the client scenario-hooks-probe, which no Connector registers, so it buys no token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/presentRequest'
+      responses:
+        '200':
+          description: The signed outcome, verified or not, for the caller to check.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [route, outcome]
+                properties:
+                  route:
+                    type: string
+                  outcome:
+                    type: string
+        '403':
+          description: TOK-CALLER-DENIED - the caller is not on the acquisition's allow-list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/refusal'
+        '404':
+          description: TOK-ROUTE-UNKNOWN - the route is not configured or presents no credential.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/refusal'
+        '422':
+          description: TOK-REQUEST-INVALID - the body is not one presentRequest.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/refusal'
+        '503':
+          description: TOK-PRESENTATION-FAILED - the verification service returned no outcome.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/refusal'
   /healthz:
     get:
       summary: Liveness
@@ -413,6 +465,25 @@ components:
         requestId:
           type: string
           maxLength: 256
+    presentRequest:
+      type: object
+      description: The body of /internal/present, at most 4 KiB. Lengths are counted in bytes.
+      additionalProperties: false
+      required: [route, challenge, audience]
+      properties:
+        route:
+          type: string
+          minLength: 1
+          maxLength: 256
+        challenge:
+          type: string
+          minLength: 32
+          maxLength: 256
+        audience:
+          type: string
+          format: uri
+          maxLength: 256
+          description: An absolute http or https URL.
     acquisitionFailure:
       type: object
       additionalProperties: false
