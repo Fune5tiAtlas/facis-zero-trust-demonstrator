@@ -345,7 +345,7 @@ ADMIN = "ztd.facis.io/admin-entry"
 def admin_fields(d):
     """The address findings the scenario-hook runner's public entry may carry, and only those; empty
     unless this scan is of that chart's render (ADMIN_ENTRY=1) and the policy, annotated as the entry,
-    has exactly the shape the chart renders: ORCE's egress range(s) to the one port 8443."""
+    has exactly the shape the chart renders: the runner's pods alone, ORCE's egress range(s), the one port 8443."""
     if os.environ.get("ADMIN_ENTRY") != "1":
         return set()
     if ((d.get("metadata") or {}).get("annotations") or {}).get(ADMIN) != "scenario-hooks":
@@ -357,6 +357,11 @@ def admin_fields(d):
             return False
         return n.prefixlen >= 16
     spec, kind = d.get("spec") or {}, d.get("kind")
+    selector = spec.get("podSelector" if kind == "NetworkPolicy" else "selector") or {}
+    labels = selector.get("matchLabels") or {}
+    if not (set(selector) == {"matchLabels"} and set(labels) == {"app.kubernetes.io/name", "app.kubernetes.io/instance"}
+            and labels["app.kubernetes.io/name"] == "scenario-hooks" and labels["app.kubernetes.io/instance"]):
+        return set()
     if kind == "NetworkPolicy":
         ing = spec.get("ingress")
         if not (isinstance(ing, list) and len(ing) == 1 and isinstance(ing[0], dict) and set(ing[0]) == {"from", "ports"}

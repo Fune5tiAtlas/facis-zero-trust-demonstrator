@@ -5,8 +5,8 @@ A: the runner (`services/scenario-hooks`) drives the real status list, verificat
 store, Participant and Protected Resource, all built from the working tree and running in the mesh.
 
 ```
-scripts/verify-scenario-hooks/verify.sh [--out DIR]   # default .dev/scenario-hooks
-scripts/verify-scenario-hooks/verify.sh --zone b       # zone B's layout, default .dev/scenario-hooks-zone-b
+scripts/verify-scenario-hooks/verify.sh [--out DIR]   # default a new .dev/scenario-hooks-<time>
+scripts/verify-scenario-hooks/verify.sh --zone b       # zone B's layout, default a new .dev/scenario-hooks-zone-b-<time>
 scripts/verify-scenario-hooks/entry-reset.sh           # the entry gateway's answer to /reset, two containers, no cluster
 KEEP=1 scripts/verify-scenario-hooks/verify.sh         # leave the cluster running
 ```

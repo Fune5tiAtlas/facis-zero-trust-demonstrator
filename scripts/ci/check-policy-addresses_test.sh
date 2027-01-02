@@ -272,6 +272,8 @@ def save(name, f):
     yaml.safe_dump_all(ds, open(f"{w}/{name}.yaml", "w"), sort_keys=False)
 np = lambda ds: next(d for d in ds if d["kind"] == "NetworkPolicy")
 ap = lambda ds: next(d for d in ds if d["kind"] == "AuthorizationPolicy")
+save("hooks-np-all", lambda ds: np(ds)["spec"].update(podSelector={}))
+save("hooks-ap-all", lambda ds: ap(ds)["spec"].pop("selector"))
 save("hooks-other-port", lambda ds: np(ds)["spec"]["ingress"][0].__setitem__("ports", [{"port": 9090, "protocol": "TCP"}]))
 save("hooks-wide", lambda ds: np(ds)["spec"]["ingress"][0]["from"].append({"ipBlock": {"cidr": "10.0.0.0/8"}}))
 save("hooks-ap-port", lambda ds: ap(ds)["spec"]["rules"][0]["to"][0]["operation"].__setitem__("ports", ["9090"]))
@@ -285,6 +287,10 @@ expect "a range wider than /16 is not declared" 1 'FAIL hooks: hooks-wide Networ
   --admin-manifest hooks "$work/hooks-wide.yaml"
 expect "the mesh rule on another port is not declared" 1 'FAIL hooks: hooks-ap-port AuthorizationPolicy ztd-data/scenario-hooks-public: key ipBlocks' \
   --admin-manifest hooks "$work/hooks-ap-port.yaml"
+expect "an entry for every pod of the namespace is not declared" 1 'FAIL hooks: hooks-np-all NetworkPolicy ztd-data/scenario-hooks: key ipBlock' \
+  --admin-manifest hooks "$work/hooks-np-all.yaml"
+expect "a mesh rule for every workload of the namespace is not declared" 1 'FAIL hooks: hooks-ap-all AuthorizationPolicy ztd-data/scenario-hooks-public: key ipBlocks' \
+  --admin-manifest hooks "$work/hooks-ap-all.yaml"
 expect "an unannotated policy with an address fails beside the entry" 1 'FAIL hooks: hooks-extra NetworkPolicy ztd-data/extra: key ipBlock' \
   --admin-manifest hooks "$work/hooks-extra.yaml"
 
