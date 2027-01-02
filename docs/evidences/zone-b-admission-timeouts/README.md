@@ -1,8 +1,9 @@
 # Zone B: longer admission time limits (plan)
 
 **Status: approved as a measurement plan, not applied.** The project lead approved it as a plan on 17 December
-2026. Nothing in this page has been done in a zone, apart from reads. Merging this change and the upgrades are
-**not** approved yet. The values 6, 8 and 10 s are candidates: the final ones come from the measurements.
+2026. Nothing in this page has been done in a zone, apart from reads. The upgrades are **not** approved yet. The
+values 6, 8 and 10 s are candidates: the final ones come from the measurements, and `zones/zone-b.yaml` takes them
+then.
 
 ## Conditions of the approval
 
@@ -356,7 +357,8 @@ These tests need a window and an approval of their own. Until they are done, wha
   `VERIFIER_TIMEOUT`. With `RESTORE=1`, which the fault cases use, it keeps the installed limits.
 - **In the umbrella layout one upgrade changes all three limits**, in no safe order. Zone B does not use that layout yet;
   raise the limits before it moves.
-- `zones/zone-b.yaml` in this change holds the candidate values. Merge it only with the measured ones.
+- `zones/zone-b.yaml` does not name the limits yet, so it gives the charts' 3, 2 and 1 s, which the zone had on
+  17 December 2026. Put the measured limits there once they are set in the zone, never the candidates.
 
 ## Rehearsal
 
