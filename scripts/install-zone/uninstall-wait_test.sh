@@ -7,7 +7,8 @@
 #   - no pod mounts the volume: the ten releases go in reverse order, the pods are read once and
 #     nothing is waited for;
 #   - ztd-openbao-0 is ending with the volume mounted: the pods are read again until it is gone, all
-#     of it after istio-base and before spire, the run names it once, and the ten releases go;
+#     of it after istio-base and before spire, the run names it once, and the ten releases go; every
+#     one of those reads carries a request timeout;
 #   - two such pods in two namespaces: spire goes only when both are gone;
 #   - a pod that starts ending while the first one is waited for: waited for too, still before spire;
 #   - a pod that ends and comes back under the same name, not being deleted: the run goes on;
@@ -156,6 +157,10 @@ elif [ "$(grep -c '^sleep 2$' "$work/ending.calls")" != 2 ]; then miss "$what" "
 elif [ "$(removed ending)" != "$all" ]; then miss "$what" "removed: $(removed ending)" ending
 else pass "$what"; fi
 
+what="every read of the pods carries a request timeout, so a cluster that does not answer cannot outlast the wait"
+if [ "$(grep -c '^kubectl .* get pods .* --request-timeout=10s ' "$work/ending.calls")" != 3 ]; then miss "$what" "a read without --request-timeout=10s" ending
+else pass "$what"; fi
+
 what="two ending pods with the volume, in two namespaces: spire goes only when both are gone"
 state two "$(pod ztd-mgmt ztd-openbao-0 csi.spiffe.io ending=1 gone=2)" "$(pod ztd-data caller csi.spiffe.io ending=1 gone=4)"
 run two
@@ -184,8 +189,8 @@ else pass "$what"; fi
 
 what="a pod that does not end within STEP_TIMEOUT stops the run: named, spire and the releases after it stay"
 state stuck "$(pod ztd-mgmt ztd-openbao-0 csi.spiffe.io ending=1)"
-SLEEP=0.3 TIMEOUT=2s run stuck
-want="install-zone: uninstall of spire refused: after 2s these pods are still ending with a SPIFFE CSI volume mounted: ztd-mgmt/ztd-openbao-0; spire and the releases after it were not removed, run uninstall again once they are gone"
+SLEEP=0.3 TIMEOUT=4s run stuck
+want="install-zone: uninstall of spire refused: after 4s these pods are still ending with a SPIFFE CSI volume mounted: ztd-mgmt/ztd-openbao-0; spire and the releases after it were not removed, run uninstall again once they are gone"
 if [ "$(cat "$work/stuck.rc")" = 0 ]; then miss "$what" "the uninstall reported success" stuck
 elif ! grep -qxF -- "$want" "$work/stuck.out"; then miss "$what" "no refusal naming the pod" stuck
 elif [ "$(reads stuck)" -lt 2 ]; then miss "$what" "the pods were read once only" stuck

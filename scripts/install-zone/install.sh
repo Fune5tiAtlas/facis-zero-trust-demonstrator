@@ -2509,13 +2509,14 @@ step_timeout_seconds() {
 # (ztd-openbao-0 ends some seconds after its StatefulSet), so the releases removed between it and
 # spire do not always leave it the time. The pods are read again every two seconds, whatever their
 # names, until none is ending with such a volume; past <seconds> the run stops with spire in place,
-# so that the volume can still be unmounted and the uninstall run again. A pod that mounts such a
+# so that the volume can still be unmounted and the uninstall run again. Each read is given ten
+# seconds, so that a cluster that does not answer stops the run too. A pod that mounts such a
 # volume and is not being deleted is left alone: it is not the installer's to remove before spire
 # (README, uninstall).
 spiffe_volumes_released() {
   local deadline=$(( $(date +%s) + $1 )) listed pods said=""
   while :; do
-    if ! listed=$(kctx get pods --all-namespaces -o json 2>/dev/null) \
+    if ! listed=$(kctx get pods --all-namespaces --request-timeout=10s -o json 2>/dev/null) \
       || ! pods=$(jq -rn --arg driver "$SPIFFE_CSI_DRIVER" 'input.items[]
         | select(.metadata.deletionTimestamp != null)
         | select(any(.spec.volumes[]?; .csi.driver? == $driver))
