@@ -92,7 +92,7 @@ wins. Neither URL is ever logged.
 | `--shutdown-timeout` | `TOKEN_STORE_SHUTDOWN_TIMEOUT` | `10s` | Drain of the listeners after that delay |
 | `--log-level` | `TOKEN_STORE_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `--replay-callers` | `TOKEN_STORE_REPLAY_CALLERS` | none | Comma-separated SPIFFE IDs allowed to call `/internal/replay-check` (the connector's, the guard's); with none, every call is refused |
-| `--acquire-callers` | `TOKEN_STORE_ACQUIRE_CALLERS` | none | Comma-separated SPIFFE IDs allowed to call `/internal/acquire` (the scenario-hook runner's); with none, every call is refused |
+| `--acquire-callers` | `TOKEN_STORE_ACQUIRE_CALLERS` | none | Comma-separated SPIFFE IDs allowed to call `/internal/acquire` and `/internal/present` (the scenario-hook runner's); with none, every call is refused |
 | `--retire-callers` | `TOKEN_STORE_RETIRE_CALLERS` | none | Comma-separated SPIFFE IDs allowed to call `/internal/retire` (the scenario-hook runner's); with none, every call is refused |
 | `--acquire-config` | `TOKEN_STORE_ACQUIRE_CONFIG` | none | The routes file ([below](#acquisition-of-upstream-tokens)), read at start: the routes `/internal/substitute` authorizes and acquires for, and with it the [renewal](#renewal) worker. Without it every substitution caller is refused and nothing is renewed |
 | `--openbao-token-file` | `TOKEN_STORE_OPENBAO_TOKEN_FILE` | none | The OpenBao token, read on every call; required with `--acquire-config` |
@@ -1014,6 +1014,13 @@ out of service, so the next use of the route acquires again and presents the cre
   `{"route","outcome":"refused","code","cause"}`, `cause` being the verifier's reason when the store
   refused a signed outcome (e.g. `CRED-OUTCOME-NOT-VERIFIED` with `CRED-REVOKED`); any other failure is
   503 `{"route","outcome":"failed","code"}`. The token value is never in the answer.
+- **`POST /internal/present`.** The route's credential presented to the verification service for a probe:
+  nothing is acquired, activated or retired. Body `{"route", "challenge", "audience"}` (the challenge 32 to
+  256 characters, the audience an absolute URL, no other field); 200 `{"route","outcome"}`, `outcome` being the signed
+  outcome, verified or not, for the caller to check. Admitted to `--acquire-callers`, like `/internal/acquire`.
+  The outcome's client is always `scenario-hooks-probe`, which no Connector registers, so it buys no token.
+  404 `TOK-ROUTE-UNKNOWN` for a route that presents nothing; 503 `TOK-PRESENTATION-FAILED` when no
+  outcome came back.
 - **Tests.** `internal/acquire/retire_test.go` (PostgreSQL): the route's row retired and the other
   tenant's kept, replay and consumption records untouched, idempotence, the unknown route, a renewal
   claim ended, the rollback when the record fails, the generation raised, the route lock; with OpenBao,

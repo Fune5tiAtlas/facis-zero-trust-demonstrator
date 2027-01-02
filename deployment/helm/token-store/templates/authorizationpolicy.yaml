@@ -45,7 +45,7 @@ spec:
             paths: ["/internal/retire"]
     {{- end }}
     {{- with .Values.runtime.acquireCallers }}
-    # The scenario-hook runner: POST /internal/acquire only, and nothing else of the API.
+    # The scenario-hook runner: POST /internal/acquire and /internal/present only, and nothing else of the API.
     - from:
         - source:
             principals: {{ include "token-store.principals" (dict "td" $.Values.trustDomain "callers" .) }}
@@ -53,7 +53,7 @@ spec:
         - operation:
             ports: ["8080"]
             methods: ["POST"]
-            paths: ["/internal/acquire"]
+            paths: ["/internal/acquire", "/internal/present"]
     {{- end }}
 {{- end }}
 {{- with .Values.database.mesh.selector }}
