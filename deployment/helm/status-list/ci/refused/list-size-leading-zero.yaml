@@ -1,0 +1,3 @@
+# The chart would read it as octal and the service as decimal.
+# expect: lists[].size
+lists: [{name: participant, size: "010"}]
