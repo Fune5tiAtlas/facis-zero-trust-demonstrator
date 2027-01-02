@@ -1,0 +1,3 @@
+# The permission names whole revisions and a list of names, or it is refused.
+# expect: createLists.revision must be
+createLists: {revision: 1.9, names: [participant]}
