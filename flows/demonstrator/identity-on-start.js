@@ -1,5 +1,5 @@
 'use strict';
-const FLOW_BUILD_ID = 'c585bf146645eb78c6f21f564b58489aa9cecd09963e21f32c259e0afb7b4873';
+const FLOW_BUILD_ID = '231172bf10c6ae88e5ac584eb234466d15764d257d37d3e8e4669359fd1151da';
 const OidcSearchParams = nodeUrl.URLSearchParams; const OidcURL = nodeUrl.URL;
 const ISSUER = 'https://keycloak.85.215.131.155.sslip.io/realms/facis-ztd';
 const ORIGIN = 'https://orce.85-215-131-155.sslip.io';
@@ -242,6 +242,7 @@ function scenarioHooks({now = Date.now, step, mode = 'fixture', runtime, audit} 
     runId=type==='run' ? crypto.randomUUID() : lock.runId; // Preserve ownership of restore evidence even across recovery takeover.
     lock.holder=owner(s);
     lock.phase='busy';
+    if (type!=='run') journey=null;
     baseline=lock.baseline;
     const stepContext = live ? Object.freeze({scenarioId:attemptId,preferredUsername:operator,subject:s.subject,
       ...(type==='run' && {runId})}) : undefined;
@@ -281,7 +282,6 @@ function scenarioHooks({now = Date.now, step, mode = 'fixture', runtime, audit} 
           failureStep=undefined;
         }
         seeded=true;
-        journey=null;
         lock=null;
         preparation=null;
         generation=random();

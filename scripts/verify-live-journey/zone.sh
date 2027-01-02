@@ -249,10 +249,12 @@ check "10 at a phone's width the seven steps fit the page, without a sideways sc
 check "11 the audit record holds both runs" jq -se --arg a "$id" --arg b "$again" '[.. | .runId? // empty] | (index($a) != null) and (index($b) != null)' "$EVID/audit.jsonl"
 check "12 a last reset restored the baseline" jq -e '.status == 200' "$EVID/reset-after.json"
 # An opaque token has no form to search for: the runner's own answers leave tokens out (its tests).
-# grep answers 1 only when it read everything and found nothing; an error (2) is not a clean record.
+# grep answers 1 only when it read everything and found nothing; an error (2) is not a clean record,
+# and neither is a search for values that could not be read.
 leak=""
+values=$(cut -d= -f2- "$PRIVATE/personas.env" && cat "$RUNNER_BEARER_FILE") || leak=yes
 absent() { local rc=0; grep -rq "$@" "$EVID" || rc=$?; [ "$rc" = 1 ]; }
-while IFS= read -r value; do [ ${#value} -lt 16 ] || absent -F -e "$value" || leak=yes; done < <(cut -d= -f2- "$PRIVATE/personas.env"; cat "$RUNNER_BEARER_FILE"; echo)
-if [ -n "$leak" ] || ! absent -E -e 'eyJ[A-Za-z0-9_-]{20,}|PRIVATE KEY'; then fail "13 a record could not be read, or holds a password of the run, the runner's bearer, a JWT or a private key"; else pass "13 no record holds a password of the run, the runner's bearer, a JWT or a private key"; fi
+while IFS= read -r value; do [ ${#value} -lt 16 ] || absent -F -e "$value" || leak=yes; done <<< "$values"
+if [ -n "$leak" ] || ! absent -E -e 'eyJ[A-Za-z0-9_-]{20,}|PRIVATE KEY'; then fail "13 a record or a value to look for could not be read, or holds a password of the run, the runner's bearer, a JWT or a private key"; else pass "13 no record holds a password of the run, the runner's bearer, a JWT or a private key"; fi
 step "done"
 exit "$failed"
