@@ -92,7 +92,8 @@ wins. Neither URL is ever logged.
 | `--shutdown-timeout` | `TOKEN_STORE_SHUTDOWN_TIMEOUT` | `10s` | Drain of the listeners after that delay |
 | `--log-level` | `TOKEN_STORE_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `--replay-callers` | `TOKEN_STORE_REPLAY_CALLERS` | none | Comma-separated SPIFFE IDs allowed to call `/internal/replay-check` (the connector's, the guard's); with none, every call is refused |
-| `--acquire-callers` | `TOKEN_STORE_ACQUIRE_CALLERS` | none | Comma-separated SPIFFE IDs allowed to call `/internal/acquire` and `/internal/present` (the scenario-hook runner's); with none, every call is refused |
+| `--acquire-callers` | `TOKEN_STORE_ACQUIRE_CALLERS` | none | Comma-separated SPIFFE IDs allowed to call `/internal/acquire` (the scenario-hook runner's); with none, every call is refused |
+| `--present-callers` | `TOKEN_STORE_PRESENT_CALLERS` | none | Comma-separated SPIFFE IDs allowed to call `/internal/present` (the scenario-hook runner's, where it holds no holder key); with none, every call is refused |
 | `--retire-callers` | `TOKEN_STORE_RETIRE_CALLERS` | none | Comma-separated SPIFFE IDs allowed to call `/internal/retire` (the scenario-hook runner's); with none, every call is refused |
 | `--acquire-config` | `TOKEN_STORE_ACQUIRE_CONFIG` | none | The routes file ([below](#acquisition-of-upstream-tokens)), read at start: the routes `/internal/substitute` authorizes and acquires for, and with it the [renewal](#renewal) worker. Without it every substitution caller is refused and nothing is renewed |
 | `--openbao-token-file` | `TOKEN_STORE_OPENBAO_TOKEN_FILE` | none | The OpenBao token, read on every call; required with `--acquire-config` |
@@ -1040,7 +1041,8 @@ out of service, so the next use of the route acquires again and presents the cre
 - **`POST /internal/present`.** The route's credential presented to the verification service for a probe:
   nothing is acquired, activated or retired. Body `{"route", "challenge", "audience"}` (at most 4 KiB,
   no other field; the challenge 32 to 256 bytes, the route and the audience at most 256, the audience an absolute http or https URL); 200 `{"route","outcome"}`, `outcome` being the signed
-  outcome, verified or not, for the caller to check. Admitted to `--acquire-callers`, like `/internal/acquire`.
+  outcome, verified or not, for the caller to check. Admitted to
+  `--present-callers` only (chart `runtime.presentCallers`, with its own mesh rule); the service's log names the route, the caller and the request.
   The outcome's client is always `scenario-hooks-probe`, which no Connector registers, so it buys no token.
   403 `TOK-CALLER-DENIED` for another caller; 422 `TOK-REQUEST-INVALID` for another body; 404 `TOK-ROUTE-UNKNOWN`
   for an unknown route or one that presents no credential (none configured, or a fixture signs its outcomes); 503 `TOK-PRESENTATION-FAILED` when no
