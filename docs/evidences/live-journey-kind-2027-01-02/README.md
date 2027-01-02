@@ -8,8 +8,8 @@ the report. After a revocation the same run stops where the credential is presen
 |---|---|
 | Two zones | 2 Jan 2027, journey 00:56:23–01:07:55 UTC ([`timeline.txt`](two-zones/timeline.txt)); `scripts/verify-live-journey/two-zones.sh` |
 | One zone | 2 Jan 2027, journey 01:34:10–01:43:02 UTC ([`timeline.txt`](one-zone/timeline.txt)); `ROUTE_JOURNEY=1 scripts/verify-revocation-route/verify.sh` |
-| Tested SHA | `81d273a1`, clean tree, both runs from new clusters |
-| Flow build | `d3df3ec7cf371e836b6c635db9b295d8ccae20574c9b15aa76b7815f27ed414b` ([`run.txt`](two-zones/run.txt)) |
+| Tested SHA | `81d273a1`; the tree was clean and both runs started from new clusters, as read by whoever ran them, not recorded by the scripts |
+| Flow build | `d3df3ec7cf371e836b6c635db9b295d8ccae20574c9b15aa76b7815f27ed414b` (expected: [`run.txt`](two-zones/run.txt); served by the ORCE: [`check-startup.json`](two-zones/check-startup.json), [`anonymous-session.headers`](two-zones/anonymous-session.headers)) |
 | Where | kind clusters on a workstation, deleted afterwards. No zone and no IONOS object was touched. |
 | Result | two zones: 22 of 22 journey checks ([`verdict.txt`](two-zones/verdict.txt)); one zone: 17 of 17 ([`verdict.txt`](one-zone/verdict.txt)); the proofs of the revocation route around them passed too ([two zones](two-zones/route-cases.md), [one zone](one-zone/route-cases.md)) |
 
@@ -31,8 +31,9 @@ Run `509a8cc6-3a85-47ed-968b-d3c1308dc4f5` ([`run.json`](two-zones/run.json), [s
   ([`decision.json`](two-zones/decision.json)).
 
 After the revocation, run `8173b3ee-a400-4827-8979-7a914b818e90` stopped at step 3 with `CRED-REVOKED`
-([`run-revoked.json`](two-zones/run-revoked.json), [screen](two-zones/run-revoked.png)). No service saw a token or
-report call of it and no channel was opened. One more report, sent after it, is in every log, so none of them had stopped before.
+([`run-revoked.json`](two-zones/run-revoked.json), [screen](two-zones/run-revoked.png)). Step 4 did not
+begin: the route's token was neither retired nor acquired, no report was sent and no channel was opened. (Step 1 resets
+the Participant, which then gets a token of its own; that is before the stop.) One more report, sent after it, is in every log, so none of them had stopped before.
 
 ## One zone: step 5 is Unknown
 
@@ -46,6 +47,8 @@ confirmed ([`run.json`](one-zone/run.json), [screen](one-zone/run.png)).
 - The hand-over of the report to zone B's caller is this proof's own (`report-from-peer.mjs`), not a product part.
 - For the run the token store admits the guard on the route `participant-reader`, which here carries
   `report:summary` alone. Zone A's route carries `report:read`; this mapping is not for it.
-- ORCE matches the channel and the decision by time, and looks for a refusal once more two seconds after both are seen.
-- The trust the verification service uses is a fixture. Cluster addresses in these records are replaced by
+- ORCE matches the channel and the decision by time: the journey must be the only traffic, and the producers'
+  clocks must agree with ORCE's. It looks for a refusal once more two seconds after both are seen.
+- The channel is real, but the evidence its two gateways attest with is mock evidence of kind, checked against a test
+  trust list. The trust the verification service uses is a fixture too. IP addresses in these records are replaced by
   documentation addresses (203.0.113.0/24).
