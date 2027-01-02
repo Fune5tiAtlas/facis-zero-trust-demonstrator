@@ -142,12 +142,20 @@ data:
                     "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                     stat_prefix: ingress
                     use_remote_address: true
+                    # Routes match the path with dot segments and encoded letters resolved (RFC 3986), as the
+                    # service's own sidecar does and as a DPoP proof's htu is compared. Repeated slashes are left: merging them would change
+                    # the URL a caller signed.
+                    normalize_path: true
                     {{- include "gateway.accessLog" (dict "role" "ingress") | nindent 20 }}
                     route_config:
                       virtual_hosts:
                         - name: upstream
                           domains: ["*"]
                           routes:
+                            # The service's own reset is the scenario-hook runner's alone, which calls the
+                            # service directly (application-service, resetCallers): never through the entry.
+                            - match: {safe_regex: {regex: "/+reset(/.*)?"}}
+                              direct_response: {status: 403}
                             - match: {prefix: "/"}
                               route: {cluster: upstream, timeout: 30s, host_rewrite_literal: {{ printf "%s.%s.svc.cluster.local" $v.ingress.upstream.name .Release.Namespace | quote }}}
                     http_filters:

@@ -41,8 +41,9 @@ answer `503 HOOK-STEP-UNAVAILABLE`. Not installed on any zone yet.
 - `requestId`, `scenarioId`: `[A-Za-z0-9._:-]{1,128}`. `generation` >= 1. The operator is the one ORCE
   authenticated; the runner records it.
 - Idempotent by `requestId`: the same request again returns the first answer without running the step; the
-  same id with a different body or step is `409 HOOK-REQUEST-CONFLICT`. A call still running, or one
-  interrupted before its answer was kept, is `409 HOOK-REQUEST-IN-FLIGHT` and needs a recovery reset.
+  same id with a different body or step is `409 HOOK-REQUEST-CONFLICT`. A repeat of a call
+  still running waits for it and gets its answer; one interrupted before its answer was kept is
+  `409 HOOK-REQUEST-IN-FLIGHT` and needs a recovery reset.
 - A `generation` lower than the newest the runner has seen is `409 HOOK-STALE-GENERATION`, so a late reset
   cannot undo a newer revoke.
 - Every call is kept (table `hook_request`) before its step runs, and its answer is kept before it is sent;

@@ -53,8 +53,8 @@ func TestVerifyRevocationThroughTheTokenStore(t *testing.T) {
 		t.Fatalf("an outcome for another client: %d %+v; want a failed step", s, a)
 	}
 	status = http.StatusServiceUnavailable
-	if s, a := h.post("verify-revocation", envelope("p4", 1, ""), testBearer); s != http.StatusBadGateway || a.Value != nil {
-		t.Fatalf("a presentation the store could not make: %d %+v; want a failed step", s, a)
+	if s, a := h.post("verify-revocation", envelope("p4", 1, ""), testBearer); s != http.StatusBadGateway || a.Value != nil || a.Error == nil || a.Error.Reason != "TOK-PRESENTATION-FAILED" {
+		t.Fatalf("a presentation the store could not make: %d %+v; want a failed step with the store's reason", s, a)
 	}
 }
 

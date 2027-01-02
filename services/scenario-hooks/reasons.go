@@ -44,10 +44,11 @@ func reasonOf(body []byte) string {
 		Code       string `json:"code"`
 		ReasonCode string `json:"reasonCode"`
 		Reason     string `json:"reason"`
-		Error      string `json:"error"` // the status list's
+		Error      string `json:"error"`       // the status list's
+		StoreCode  string `json:"reason_code"` // the token store's
 	}
 	_ = json.Unmarshal(body, &in)
-	for _, c := range []string{in.Code, in.ReasonCode, in.Reason, in.Error} {
+	for _, c := range []string{in.Code, in.ReasonCode, in.StoreCode, in.Reason, in.Error} {
 		if reasonPattern.MatchString(c) {
 			return c
 		}
